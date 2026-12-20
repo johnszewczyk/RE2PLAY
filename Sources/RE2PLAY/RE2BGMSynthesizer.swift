@@ -4,9 +4,9 @@ import Foundation
 /// embedded PSX SPU ADPCM waveforms.
 ///
 /// Features:
-/// - Exact SPU ADPCM loop point and one-shot handling
-/// - Calibrated pitch calculation factoring in center note, fine-tune cents (`shift`),
-///   and ground-truth calibration offset (+1.0 semitone)
+/// - SPU ADPCM loop-point and one-shot handling
+/// - Pitch calculation using center note, fine-tune cents (`shift`),
+///   and a configurable +1.0 semitone default offset (hardware parity unverified)
 /// - Continuous pitch bend and CC 7 (volume) / CC 10 (pan) control changes
 /// - Natural attack/release envelope decay
 /// - High-performance offline stereo rendering into standard 44.1 kHz PCM
@@ -82,7 +82,7 @@ struct RE2BGMSynthesizer {
             chosenSequence = file.sequences[idx]
         } else {
             // Pick sequence with the largest event count (primary BGM)
-            chosenSequence = file.sequences.max(by: { $0.events.count < $1.events.count }) ?? firstSequence
+            chosenSequence = file.primarySequence ?? firstSequence
         }
         guard !chosenSequence.events.isEmpty else {
             throw SynthesizerError.emptySequence

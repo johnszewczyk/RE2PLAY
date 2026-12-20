@@ -160,6 +160,9 @@ struct BGMFile {
     let vabs: [BGMVAB]
     let index: BGMIndex?
 
+    /// Match the synthesizer’s default sequence selection for inspection and playback.
+    var primarySequence: BGMSequence? { sequences.max { $0.events.count < $1.events.count } }
+
     var containerValid: Bool { !sequences.isEmpty }
 
     // Counts for MAIN files (1 seq) and SUB files (2 seq) match convention.

@@ -1936,7 +1936,7 @@ footer {
 <header>
   <div class="brand">
     <span class="brand-name">RE2PLAY</span>
-    <span class="brand-badge" id="engineBadge">SPU CALIBRATED</span>
+    <span class="brand-badge" id="engineBadge">SPU SYNTHESIS</span>
   </div>
   <div class="header-actions">
     <button class="btn-ghost" onclick="openSourceModal()">
@@ -2000,7 +2000,7 @@ footer {
         </button>
         <div class="segmented-control">
           <button class="seg-btn active" id="btnModeBgm" onclick="setMode('bgm')">Synthesized SPU</button>
-          <button class="seg-btn" id="btnModeSap" onclick="setMode('sap')">Master Recording</button>
+          <button class="seg-btn" id="btnModeSap" onclick="setMode('sap')">Recorded Audio (SAP)</button>
         </div>
         <button class="btn-outline" onclick="exportCurrent()" title="Export clean, un-equalized vanilla FLAC (Level 8)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
@@ -2184,13 +2184,13 @@ footer {
         <div class="card-title">Acoustic Specifications</div>
         <div class="row"><span class="row-label">Pipeline</span><span class="row-value" id="cardPipeline">SPU Sequence Synthesis</span></div>
         <div class="row"><span class="row-label">Output Format</span><span class="row-value" id="cardFormat">44.1 kHz • 16-Bit Stereo</span></div>
-        <div class="row"><span class="row-label">Tuning</span><span class="row-value">+1.0 Semitone Calibrated</span></div>
+        <div class="row"><span class="row-label">Tuning</span><span class="row-value" id="cardTuning">+1.0 semitone offset</span></div>
         <div class="row"><span class="row-label">Reverb</span><span class="row-value" id="cardReverb">Schroeder Stereo Matrix</span></div>
-        <div class="row"><span class="row-label">Parity Match</span><span class="row-value">0.9945 Cross-Correlation</span></div>
+        <div class="row"><span class="row-label">Hardware parity</span><span class="row-value">Not verified</span></div>
       </div>
 
       <div class="card">
-        <div class="card-title">Musical Structure</div>
+        <div class="card-title">Musical Structure (BGM)</div>
         <div class="row"><span class="row-label">Tempo</span><span class="row-value" id="cardBpm">70.0 BPM</span></div>
         <div class="row"><span class="row-label">Resolution</span><span class="row-value" id="cardRes">48 Ticks / Quarter</span></div>
         <div class="row"><span class="row-label">Time Signature</span><span class="row-value" id="cardTimeSig">4 / 4</span></div>
@@ -2929,11 +2929,11 @@ function startSynthesisGauge(mode, trackName) {
     { at: 18, text: 'pQES Sequence & Header Parse', m: 0 },
     { at: 42, text: 'VAB / VAG 4-Bit ADPCM Decompression', m: 1 },
     { at: 70, text: '24-Voice SPU Mixing & Pitch Scale', m: 2 },
-    { at: 88, text: 'Schroeder Reverb Matrix & Calibrated Filter', m: 3 }
+    { at: 88, text: 'Schroeder Reverb Matrix', m: 3 }
   ] : [
     { at: 22, text: 'Capcom SAP Header & Block Scan', m: 0 },
     { at: 55, text: 'MS-ADPCM Adaptive Predictor Decoding', m: 1 },
-    { at: 82, text: '22.05 kHz 16-Bit Stereo Frame Assembly', m: 2 },
+    { at: 82, text: 'SAP Frame Assembly', m: 2 },
     { at: 92, text: 'DirectSound Master Stream Buffer Ready', m: 3 }
   ];
 
@@ -2972,7 +2972,7 @@ function finishSynthesisGauge(success = true) {
 
   if (meterFill) meterFill.style.width = '100%';
   if (pctBadge) pctBadge.textContent = '100%';
-  if (stageText) stageText.textContent = success ? 'CALIBRATED & READY' : 'SYNTHESIS COMPLETE';
+  if (stageText) stageText.textContent = success ? 'RENDER READY' : 'SYNTHESIS COMPLETE';
   milestones.forEach(m => m && m.classList.add('passed'));
 
   setTimeout(() => {
@@ -3107,7 +3107,7 @@ window.updatePlaybackState = function(state) {
   document.getElementById('btnModeSap').classList.toggle('active', currentMode === 'sap');
   document.getElementById('pipelineLabel').textContent = currentMode === 'bgm'
     ? '44.1 kHz • SPU ADPCM Synthesis'
-    : '22.05 kHz • Capcom MS-ADPCM Master Stream';
+    : 'SAP • MS-ADPCM Stream';
 
   if (wasPlaying === isPlaying && wasLoading === isLoading && previousTrackName === state.trackName) return;
   document.querySelectorAll('.track-row').forEach(el => {
@@ -3319,9 +3319,10 @@ function setMode(mode) {
   document.getElementById('btnModeBgm').classList.toggle('active', mode === 'bgm');
   document.getElementById('btnModeSap').classList.toggle('active', mode === 'sap');
   document.getElementById('cardPipeline').textContent = mode === 'bgm' ? 'SPU Sequence Synthesis' : 'MS-ADPCM Stream';
-  document.getElementById('cardFormat').textContent = mode === 'bgm' ? '44.1 kHz • 16-Bit Stereo' : '22.05 kHz • 16-Bit Stereo';
+  document.getElementById('cardFormat').textContent = mode === 'bgm' ? '44.1 kHz • 16-Bit Stereo' : 'Source-dependent • 16-Bit PCM';
+  document.getElementById('cardTuning').textContent = mode === 'bgm' ? '+1.0 semitone offset' : 'No synthesis pitch offset';
   send('setMode', { mode });
-  showToast(mode === 'bgm' ? 'Switched to SPU ADPCM Synthesis (44.1 kHz)' : 'Switched to Capcom Studio Master SAP (22.05 kHz)', 'audio');
+  showToast(mode === 'bgm' ? 'Switched to SPU ADPCM Synthesis (44.1 kHz)' : 'Switched to SAP recording', 'audio');
 }
 
 function toggleLoop() {

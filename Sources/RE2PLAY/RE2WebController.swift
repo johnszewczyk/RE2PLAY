@@ -79,7 +79,7 @@ public struct SequenceInfo: Identifiable, Hashable {
 
 public enum PlaybackMode: String, CaseIterable, Identifiable {
     case bgm = "Synthesized BGM (pQES/VAB)"
-    case sap = "Master Recording (SAP)"
+    case sap = "Recorded Audio (SAP)"
     public var id: String { rawValue }
 }
 
@@ -332,7 +332,7 @@ final class RE2WebController: NSObject, ObservableObject {
             guard let self, let parsed = try? await worker.value,
                   self.inspectionGeneration == generation else { return }
             self.inspectionWorker = nil
-            guard let first = parsed.sequences.first else { return }
+            guard let first = parsed.primarySequence else { return }
             var dict: [String: Any] = [
                 "bpm": first.bpm,
                 "duration": first.durationSeconds,
@@ -400,7 +400,7 @@ final class RE2WebController: NSObject, ObservableObject {
         let base = item.name.uppercased()
         let sap = sapURLs[base] ?? sapURLs[base.replacingOccurrences(of: "_", with: "")]
         if mode != .bgm, sap == nil {
-            playbackStatus = "No SAP master recording available for \(item.name)"
+            playbackStatus = "No SAP recording available for \(item.name)"
             pushPlaybackState()
             return
         }
@@ -417,7 +417,7 @@ final class RE2WebController: NSObject, ObservableObject {
             var loopEnd: Double?
             if mode == .bgm {
                 let parsed = try BGMParser.parse(url: item.url)
-                let sequence = parsed.sequences.max { $0.events.count < $1.events.count }
+                let sequence = parsed.primarySequence
                 loopStart = sequence?.loopStartSeconds
                 loopEnd = sequence?.loopEndSeconds
                 pcm = try RE2BGMSynthesizer.synthesize(file: parsed, loopCount: 1, reverb: reverb)
@@ -636,8 +636,8 @@ final class RE2WebController: NSObject, ObservableObject {
             title: item.title,
             trackNumber: item.trackNumber,
             comment: (mode == .bgm)
-                ? "Engine: SPU Synthesizer (pQES/VAB) • Calibrated 44.1kHz 16-Bit Stereo • RE2PLAY (Vanilla Master • Flat EQ)"
-                : "Engine: Capcom Studio Master Recording (SAP MS-ADPCM) • 22.05kHz 16-Bit Stereo (Vanilla Master • Flat EQ)",
+                ? "Engine: SPU Synthesizer (pQES/VAB) • 44.1kHz 16-Bit Stereo • RE2PLAY (Flat EQ)"
+                : "Engine: SAP recording (MS-ADPCM) • RE2PLAY (Flat EQ)",
             location: meta.location, mood: meta.mood, notes: meta.notes
         )
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("re2play-export-\(UUID().uuidString).wav")

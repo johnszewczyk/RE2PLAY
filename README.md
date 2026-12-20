@@ -34,3 +34,5 @@ For implementation entry points and what has not been verified, see [the audio p
 See [the OpenBiohazard2 MIT notice](LICENSES/OpenBiohazard2-MIT.txt) for that upstream project. That notice does not license RE2PLAY itself. The RE2PLAY source is publicly visible; this release does not specify a separate reuse license for the original RE2PLAY code.
 
 Resident Evil and Biohazard are Capcom properties. This is an independent fan project and is not affiliated with Capcom.
+
+See the [audio accuracy audit](docs/ACCURACY-AUDIT.md) for the limits of the reference material and how sequence selection is shared across the player.

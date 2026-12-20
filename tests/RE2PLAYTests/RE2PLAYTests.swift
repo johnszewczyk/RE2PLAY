@@ -11,6 +11,31 @@ final class RE2PLAYTests: XCTestCase {
         return url
     }
 
+    func testPrimarySequenceMatchesSynthDefault() {
+        func sequence(_ count: Int) -> BGMSequence {
+            let events = (0..<count).map { BGMEvent(tick: $0, kind: .noteOn, channel: 0, a: 60, b: 80) }
+            return BGMSequence(offset: 0, version: 1, resolution: 48, tempo: 500_000,
+                               numerator: 4, denominatorExponent: 2, events: events,
+                               loopStartTick: 0, loopEndTick: 48, totalTicks: 48,
+                               endsCleanly: true, endOffset: 0, maxParseByte: 0,
+                               divergedAt: nil, loopMarkerOffsets: [])
+        }
+        let first = sequence(1), second = sequence(3)
+        let file = BGMFile(url: URL(fileURLWithPath: "/tmp/test.bgm"), sequences: [first, second], vabs: [], index: nil)
+        XCTAssertEqual(file.primarySequence?.events.count, 3)
+        let empty = BGMFile(url: file.url, sequences: [], vabs: [], index: nil)
+        XCTAssertNil(empty.primarySequence)
+    }
+
+    func testNoUnsupportedUniversalParityClaim() {
+        let html = WebContent.html()
+        XCTAssertFalse(html.contains("0.9945 Cross-Correlation"))
+        XCTAssertFalse(html.contains("SPU CALIBRATED"))
+        XCTAssertTrue(html.contains("Hardware parity"))
+        XCTAssertTrue(html.contains("Not verified"))
+        XCTAssertTrue(html.contains("id=\"cardTuning\""))
+    }
+
     func testTrackNameMapping() {
         XCTAssertEqual(RE2TrackNames.title(for: "MAIN0C"), "Secure Place (Save Room Theme)")
         XCTAssertEqual(RE2TrackNames.title(for: "MAIN05"), "The Front Hall")
