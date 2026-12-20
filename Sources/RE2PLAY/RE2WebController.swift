@@ -103,6 +103,7 @@ final class RE2WebController: NSObject, ObservableObject {
     private var currentItem: SequenceInfo?
     private var playbackMode: PlaybackMode = .bgm
     private var loopEnabled = false
+    private var deClickEnabled = UserDefaults.standard.bool(forKey: "re2play_preview_declick")
     private var reverbEnabled = true
     private var volume: Float = 0.8
     private var playbackStatus = "Stopped"
@@ -178,6 +179,7 @@ final class RE2WebController: NSObject, ObservableObject {
         case "ready":
             pushLibraryToWeb()
             pushSourceModalStatus()
+            pushPlaybackState()
             if let first = sequences.first {
                 inspectTrack(name: first.name)
             }
@@ -255,8 +257,19 @@ final class RE2WebController: NSObject, ObservableObject {
             if let enabled = payload["enabled"] as? Bool {
                 loopEnabled = enabled
                 if let player {
-                    do { try player.setLoop(activeLoopRange(enabled: enabled)) }
+                    do { try player.setLoop(activeLoopRange(enabled: enabled), deClick: deClickEnabled) }
                     catch { stopPlayback(); playbackStatus = "Loop change failed: \(error.localizedDescription)" }
+                }
+                pushPlaybackState()
+            }
+
+        case "setDeClick":
+            if let enabled = payload["enabled"] as? Bool {
+                deClickEnabled = enabled
+                UserDefaults.standard.set(enabled, forKey: "re2play_preview_declick")
+                if let player, loopEnabled {
+                    do { try player.setLoop(activeLoopRange(enabled: true), deClick: enabled) }
+                    catch { stopPlayback(); playbackStatus = "De-click change failed: \(error.localizedDescription)" }
                 }
                 pushPlaybackState()
             }
@@ -432,7 +445,7 @@ final class RE2WebController: NSObject, ObservableObject {
                 self.indexedLoop = preview.nativeLoop
                 let range = self.activeLoopRange(enabled: self.loopEnabled)
                 let newPlayer = try RE2PlaybackTransport(
-                    samples: preview.samples, channels: preview.channels, sampleRate: preview.sampleRate, loop: range
+                    samples: preview.samples, channels: preview.channels, sampleRate: preview.sampleRate, loop: range, deClick: self.deClickEnabled
                 ) { [weak self] in
                     guard let self, self.playbackRequest.current(request) else { return }
                     self.playNext()
@@ -603,6 +616,7 @@ final class RE2WebController: NSObject, ObservableObject {
             "loopStart": Double(loop?.lowerBound ?? 0) / rate,
             "loopEnd": Double(loop?.upperBound ?? 0) / rate,
             "loopKind": indexedLoop == nil ? "track" : "marked",
+            "deClickEnabled": deClickEnabled,
             "eqEnabled": eqEnabled,
             "eqGains": eqGains
         ]

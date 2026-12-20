@@ -6,6 +6,8 @@ A native macOS audio workstation for the **1998 Resident Evil 2 PC release**. It
 - **Original recordings:** decodes the PC port's `.SAP` audio.
 - **Playback:** continuous native loops for tracks with valid loop points, separate Track Inspector and Now Playing views, a spectrum display, a graphic equalizer, and FLAC export. The export path uses un-equalized audio.
 
+**De-click** is off by default. It smooths the first 4 ms of each repeated loop pass during preview only. It does not move the loop boundaries or change exported audio.
+
 This is a research implementation, not a claim of hardware-accurate SPU emulation, perfect loop parity, or full game sound support. The PlayStation and Nintendo 64 releases are not supported by this player.
 
 ## Build

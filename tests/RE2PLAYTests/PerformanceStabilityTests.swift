@@ -67,3 +67,23 @@ extension PerformanceStabilityTests {
         XCTAssertEqual(output, expected)
     }
 }
+
+extension PerformanceStabilityTests {
+    @MainActor
+    func testOptInDeClickSmoothsSeamWithoutMovingFramesOrChangingIntro() throws {
+        let mono = (0..<32).map { Int16(1000 + 200 * $0) }
+        let stereo = mono.flatMap { [$0, -$0] }
+        let player = try RE2PlaybackTransport(samples: stereo, channels: 2, sampleRate: 44100, loop: 8..<24,
+                                              deClick: true, offline: true) { XCTFail("Loop must not end") }
+        defer { player.stop() }
+        try player.play()
+        let actual = try player.renderOffline(frames: 56)
+        XCTAssertEqual(actual.count, 56)
+        let original = mono.map { Float($0) / 32768 }
+        XCTAssertEqual(Array(actual[0..<24]), Array(original[0..<24]), "Intro and first pass stay untouched")
+        XCTAssertEqual(actual[24], actual[23], "No sample-value jump at the first repeat")
+        XCTAssertEqual(actual[40], actual[39], "No sample-value jump at subsequent repeats")
+        XCTAssertEqual(Array(actual[28..<40]), Array(original[12..<24]))
+        XCTAssertEqual(Array(actual[44..<56]), Array(original[12..<24]))
+    }
+}

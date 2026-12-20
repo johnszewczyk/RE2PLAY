@@ -2249,7 +2249,8 @@ footer {
   </div>
 
   <div class="player-right">
-    <button class="chip-toggle" id="btnLoop" onclick="toggleLoop()" title="Toggle Loop (L)">Loop</button>
+    <button class="chip-toggle" id="btnLoop" onclick="toggleLoop()" title="Toggle Loop (L)" aria-pressed="false">Loop</button>
+    <button class="chip-toggle" id="btnDeClick" onclick="toggleDeClick()" title="Preview only: smooth up to 4 ms at each loop seam. Exports stay unchanged." aria-pressed="false">De-click</button>
     <button class="chip-toggle active" id="btnReverb" onclick="toggleReverb()" title="Toggle Reverb (R)">Reverb</button>
     <input type="range" class="volume-slider-bar" min="0" max="100" value="80"
            oninput="send('setVolume', { volume: this.value / 100.0 })" title="Volume">
@@ -2428,6 +2429,7 @@ let isLoading = false;
 let isSeeking = false;
 let currentMode = 'bgm';
 let loopEnabled = false;
+let deClickEnabled = false;
 let reverbEnabled = true;
 let currentCategory = 'all';
 
@@ -3036,8 +3038,16 @@ window.updatePlaybackState = function(state) {
     const btnLoop = document.getElementById('btnLoop');
     if (btnLoop) {
       btnLoop.classList.toggle('active', loopEnabled);
+      btnLoop.setAttribute('aria-pressed', String(loopEnabled));
       btnLoop.title = state.loopKind === 'marked' ? 'Loop game-marked section (L)' : 'Repeat whole track (L)';
     }
+  }
+
+  if (state.deClickEnabled !== undefined) {
+    deClickEnabled = state.deClickEnabled;
+    const button = document.getElementById('btnDeClick');
+    button.classList.toggle('active', deClickEnabled);
+    button.setAttribute('aria-pressed', String(deClickEnabled));
   }
 
   if (isLoading && !wasLoading) {
@@ -3318,7 +3328,16 @@ function toggleLoop() {
   loopEnabled = !loopEnabled;
   document.getElementById('btnLoop').classList.toggle('active', loopEnabled);
   send('setLoop', { enabled: loopEnabled });
-  showToast(loopEnabled ? 'Seamless Loop Repeat: Active' : 'One-shot Mode: Active', 'audio');
+  showToast(loopEnabled ? 'Loop repeat on' : 'Loop repeat off', 'audio');
+}
+
+function toggleDeClick() {
+  deClickEnabled = !deClickEnabled;
+  const button = document.getElementById('btnDeClick');
+  button.classList.toggle('active', deClickEnabled);
+  button.setAttribute('aria-pressed', String(deClickEnabled));
+  send('setDeClick', { enabled: deClickEnabled });
+  showToast(deClickEnabled ? 'Preview de-click on · exports unchanged' : 'Preview de-click off', 'audio');
 }
 
 function toggleReverb() {

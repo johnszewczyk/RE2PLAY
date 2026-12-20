@@ -54,8 +54,9 @@ final class RE2PlaybackTransport {
     private var position = 0
     private var plan: RE2LoopPlan
     private var loops: Range<Int>?
+    private var deClick: Bool
 
-    init(samples: [Int16], channels: Int, sampleRate: Int, loop: Range<Int>?, offline: Bool = false, completion: @escaping @MainActor () -> Void) throws {
+    init(samples: [Int16], channels: Int, sampleRate: Int, loop: Range<Int>?, deClick: Bool = false, offline: Bool = false, completion: @escaping @MainActor () -> Void) throws {
         guard channels > 0, sampleRate > 0, samples.count >= channels,
               let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: AVAudioChannelCount(channels)) else {
             throw CocoaError(.fileReadCorruptFile)
@@ -66,6 +67,7 @@ final class RE2PlaybackTransport {
         self.sampleRate = sampleRate
         self.totalFrames = samples.count / channels
         self.loops = loop
+        self.deClick = deClick
         self.plan = RE2LoopPlan(frames: samples.count / channels, start: 0, loop: loop)
         self.completion = completion
         engine.attach(node)
@@ -132,10 +134,11 @@ final class RE2PlaybackTransport {
         try requeue(from: frames(for: time))
     }
 
-    func setLoop(_ range: Range<Int>?) throws {
-        guard loops != range else { return }
+    func setLoop(_ range: Range<Int>?, deClick: Bool) throws {
+        guard loops != range || self.deClick != deClick else { return }
         let frame = frames(for: currentTime)
         loops = range
+        self.deClick = deClick
         try requeue(from: frame)
     }
 
@@ -153,12 +156,18 @@ final class RE2PlaybackTransport {
         if resume { try play() }
     }
 
-    private func buffer(for frames: Range<Int>) throws -> AVAudioPCMBuffer {
+    private func buffer(for frames: Range<Int>, smoothSeam: Bool = false) throws -> AVAudioPCMBuffer {
         guard !frames.isEmpty, frames.count <= Int(UInt32.max), frames.lowerBound >= 0, frames.upperBound <= totalFrames,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames.count)),
               let dst = buffer.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
         buffer.frameLength = AVAudioFrameCount(frames.count)
         let up = Float(32768)
+        // Preview only: blend from the preceding sample over up to 4 ms, without shifting frame indices.
+        // The last sample stays raw and all frames outside this leading window stay unchanged.
+        let window = smoothSeam ? min(Int((Double(sampleRate) * 0.004).rounded()), frames.count / 4) : 0
+        let weights: [Float] = window >= 2 ? (0..<window).map {
+            Float(0.5 - 0.5 * cos(.pi * Double($0) / Double(window - 1)))
+        } : []
         samples.withUnsafeBufferPointer { source in
             for c in 0..<channels {
                 let target = dst[c]
@@ -166,6 +175,12 @@ final class RE2PlaybackTransport {
                 for i in 0..<frames.count {
                     target[i] = Float(source[offset]) / up
                     offset += channels
+                }
+                if !weights.isEmpty {
+                    let last = Float(source[(frames.upperBound - 1) * channels + c]) / up
+                    for (i, weight) in weights.enumerated() {
+                        target[i] = last * (1 - weight) + target[i] * weight
+                    }
                 }
             }
         }
@@ -176,7 +191,10 @@ final class RE2PlaybackTransport {
         let next = RE2LoopPlan(frames: totalFrames, start: frame, loop: loops)
         guard !next.prefix.isEmpty else { return }
         let prefix = try buffer(for: next.prefix)
-        let repeating = try next.loop.map { $0 == next.prefix ? prefix : try buffer(for: $0) }
+        let repeating = try next.loop.map { loop in
+            if !deClick && loop == next.prefix { return prefix }
+            return try buffer(for: loop, smoothSeam: deClick)
+        }
         plan = next
         position = next.prefix.lowerBound
         let id = scheduleID
