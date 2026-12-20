@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+.DS_Store
+*.app/
+*.iso
+*.bin
+*.cue
+*.bgm
+*.sap
+*.wav
+*.m4a
+*.flac
+*.avi
+*.BGM
+*.SAP
