@@ -437,6 +437,31 @@ header {
   flex: 1;
   min-width: 200px;
 }
+.inspector-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-height: 18px;
+}
+.inspector-caption, .now-playing-caption {
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: .65px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.inspect-playing {
+  border: 1px solid var(--accent-dim);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-cyan);
+  font: inherit;
+  font-size: 10px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+.inspect-playing:hover { color: white; }
 .track-badge-tag {
   font-size: 10.5px;
   font-weight: 600;
@@ -1165,6 +1190,8 @@ footer {
   transform: scale(0.92);
 }
 .play-btn-circle {
+  border: none;
+  padding: 0;
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -1948,7 +1975,11 @@ footer {
     <div class="track-header">
       <div class="header-top">
         <div class="title-area">
-          <div class="track-badge-tag" id="trackTypeTag">MAIN STORY THEME • MAIN0C</div>
+          <div class="inspector-toolbar">
+            <span class="inspector-caption">Track Inspector</span>
+            <span class="track-badge-tag" id="trackTypeTag">MAIN STORY THEME • MAIN0C</span>
+            <button type="button" id="inspectPlaying" class="inspect-playing" onclick="inspectPlayingTrack()" hidden>Inspect Now Playing</button>
+          </div>
           <h1 class="track-main-title" id="trackTitle">Secure Place (Save Room Theme)</h1>
           <div class="track-location-meta" id="trackLocMeta">
             <span id="trackLoc">R.P.D. & Lab Save Rooms</span>
@@ -1965,7 +1996,7 @@ footer {
       <div class="header-actions-row">
         <button class="btn-action" onclick="togglePlaySelected()">
           <svg id="playBtnIcon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-          <span id="playBtnText">Play</span>
+          <span id="playBtnText">Play inspected track</span>
         </button>
         <div class="segmented-control">
           <button class="seg-btn active" id="btnModeBgm" onclick="setMode('bgm')">Synthesized SPU</button>
@@ -2182,9 +2213,10 @@ footer {
 <!-- Bottom Player Bar -->
 <footer>
   <div class="player-left">
-    <div class="now-playing-code" id="nowCode">0C</div>
+    <div class="now-playing-code" id="nowCode">--</div>
     <div class="now-playing-info">
-      <div class="now-playing-title" id="nowTitle">Secure Place (Save Room Theme)</div>
+      <div class="now-playing-caption">Now Playing</div>
+      <div class="now-playing-title" id="nowTitle" aria-live="polite">No track</div>
       <div class="now-playing-status" id="nowStatus">Ready</div>
     </div>
   </div>
@@ -2194,9 +2226,9 @@ footer {
       <button class="ctrl-btn" onclick="send('playPrev')" title="Previous Track (Cmd+Left)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
       </button>
-      <div class="play-btn-circle" onclick="send('togglePlayPause')" title="Play / Pause (Space)">
+      <button type="button" class="play-btn-circle" onclick="send('togglePlayPause')" title="Play / Pause (Space)" aria-label="Play now-playing track">
         <svg id="circlePlayIcon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-      </div>
+      </button>
       <button class="ctrl-btn" onclick="send('stopPlayback')" title="Stop">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h12v12H6z"/></svg>
       </button>
@@ -2946,38 +2978,13 @@ function finishSynthesisGauge(success = true) {
   }, 750);
 }
 
-window.updatePlaybackState = function(state) {
-  const wasLoading = isLoading;
-  const wasPlaying = isPlaying;
-  const previousTrackName = currentTrack?.name || '';
-  isPlaying = state.isPlaying;
-  isLoading = state.isLoading || false;
-  currentMode = state.mode;
-  if (state.trackName !== previousTrackName) {
-    currentTrack = tracks.find(t => t.name === state.trackName) || null;
-    document.getElementById('nowTitle').textContent = currentTrack?.title || 'No Track';
-    document.getElementById('nowCode').textContent = currentTrack?.trackNumber || '--';
-  }
+function setPlayerIcon(element, icon) {
+  if (element.dataset.icon === icon) return;
+  element.innerHTML = icon;
+  element.dataset.icon = icon;
+}
 
-  lastPlaybackSync.time = state.currentTime || 0;
-  lastPlaybackSync.stamp = performance.now();
-  lastPlaybackSync.duration = state.duration || 0;
-  lastPlaybackSync.isPlaying = isPlaying;
-
-  if (state.loopStart !== undefined) loopStartSec = state.loopStart;
-  if (state.loopEnd !== undefined) loopEndSec = state.loopEnd;
-  if (state.loopEnabled !== undefined) {
-    loopEnabled = state.loopEnabled;
-    const btnLoop = document.getElementById('btnLoop');
-    if (btnLoop) btnLoop.classList.toggle('active', loopEnabled);
-  }
-
-  if (isLoading && !wasLoading) {
-    startSynthesisGauge(currentMode, state.trackName);
-  } else if (!isLoading && wasLoading) {
-    finishSynthesisGauge(isPlaying);
-  }
-
+function updatePlayerControls() {
   const playBtnIcon = document.getElementById('playBtnIcon');
   const playBtnText = document.getElementById('playBtnText');
   const circleIcon = document.getElementById('circlePlayIcon');
@@ -2991,10 +2998,55 @@ window.updatePlaybackState = function(state) {
   setPlayerIcon(circleIcon, isLoading ? loadingIcon : isPlaying ? pauseIcon : playIcon);
   const actionLabel = isLoading && selectedIsActive
     ? (currentMode === 'bgm' ? 'Synthesizing…' : 'Decoding…')
-    : isPlaying && selectedIsActive ? 'Pause' : 'Play';
+    : isPlaying && selectedIsActive ? 'Pause inspected track' : 'Play inspected track';
   if (playBtnText.textContent !== actionLabel) playBtnText.textContent = actionLabel;
-  if (circleBtn) circleBtn.classList.toggle('playing', isPlaying);
+  const jump = document.getElementById('inspectPlaying');
+  jump.hidden = !currentTrack || selectedIsActive;
+  if (circleBtn) {
+    circleBtn.classList.toggle('playing', isPlaying);
+    circleBtn.setAttribute('aria-label', isLoading ? 'Cancel pending playback' : isPlaying ? 'Pause now-playing track' : 'Play now-playing track');
+  }
   if (led) led.className = 'stereo-led ' + (isLoading ? 'loading' : isPlaying ? 'playing' : 'off');
+}
+
+window.updatePlaybackState = function(state) {
+  const wasLoading = isLoading;
+  const wasPlaying = isPlaying;
+  const previousTrackName = currentTrack?.name || '';
+  isPlaying = state.isPlaying;
+  isLoading = state.isLoading || false;
+  currentMode = state.mode;
+  if (state.trackName !== previousTrackName) {
+    currentTrack = tracks.find(t => t.name === state.trackName) || null;
+    const title = document.getElementById('nowTitle');
+    title.textContent = currentTrack?.title || 'No track';
+    title.title = currentTrack?.title || '';
+    document.getElementById('nowCode').textContent = currentTrack?.trackNumber || '--';
+  }
+
+  lastPlaybackSync.time = state.currentTime || 0;
+  lastPlaybackSync.stamp = performance.now();
+  lastPlaybackSync.duration = state.duration || 0;
+  lastPlaybackSync.isPlaying = isPlaying;
+
+  if (state.loopStart !== undefined) loopStartSec = state.loopStart;
+  if (state.loopEnd !== undefined) loopEndSec = state.loopEnd;
+  if (state.loopEnabled !== undefined) {
+    loopEnabled = state.loopEnabled;
+    const btnLoop = document.getElementById('btnLoop');
+    if (btnLoop) {
+      btnLoop.classList.toggle('active', loopEnabled);
+      btnLoop.title = state.loopKind === 'marked' ? 'Loop game-marked section (L)' : 'Repeat whole track (L)';
+    }
+  }
+
+  if (isLoading && !wasLoading) {
+    startSynthesisGauge(currentMode, state.trackName);
+  } else if (!isLoading && wasLoading) {
+    finishSynthesisGauge(isPlaying);
+  }
+
+  updatePlayerControls();
 
   if (state.duration > 0) {
     const scrubber = document.getElementById('scrubber');
@@ -3101,9 +3153,6 @@ window.setBGMInfo = function(info) {
   document.getElementById('cardLoop').textContent = info.loopStart != null
     ? `${info.loopStart} → ${info.loopEnd} Ticks`
     : 'One-shot';
-
-  if (info.loopStartSec !== undefined) loopStartSec = info.loopStartSec;
-  if (info.loopEndSec !== undefined) loopEndSec = info.loopEndSec;
 
   if (info.index) {
     document.getElementById('cardContainer').textContent = `${info.index.kind.toUpperCase()} BGM`;
@@ -3313,13 +3362,15 @@ function selectTrack(track) {
   document.getElementById('trackTitle').textContent = track.title;
   document.getElementById('trackLoc').textContent = track.location;
   document.getElementById('trackNotes').textContent = track.notes;
+  updatePlayerControls();
   send('inspectTrack', { name: track.name });
 }
 
+function inspectPlayingTrack() {
+  if (currentTrack) selectTrack(currentTrack);
+}
+
 function playTrack(track) {
-  currentTrack = track;
-  document.getElementById('nowTitle').textContent = track.title;
-  document.getElementById('nowCode').textContent = track.trackNumber;
   startSynthesisGauge(currentMode, track.name);
   send('play', { name: track.name, mode: currentMode, reverb: reverbEnabled, loop: loopEnabled });
 }
@@ -3471,7 +3522,7 @@ function formatTime(s) {
 document.getElementById('searchInput').addEventListener('input', renderTrackList);
 
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.matches('input, button, select, textarea, [contenteditable]') && e.code !== 'Escape') return;
   if (e.code === 'Escape') { e.preventDefault(); closeSourceModal(); }
   if (e.code === 'Space') { e.preventDefault(); send('togglePlayPause'); }
   if (e.code === 'KeyL') { e.preventDefault(); toggleLoop(); }

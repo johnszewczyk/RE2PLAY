@@ -91,8 +91,7 @@ final class RE2WebController: NSObject, ObservableObject {
     private var sequences: [SequenceInfo] = []
     private var sapURLs: [String: URL] = [:]
 
-    private var player: AVAudioPlayer?
-    private var previewURL: URL?
+    private var player: RE2PlaybackTransport?
     private var progressTimer: Timer?
     private var playbackRequest = RE2PlaybackRequest()
     private var playbackWorker: Task<RenderedPreview, Error>?
@@ -109,8 +108,6 @@ final class RE2WebController: NSObject, ObservableObject {
     private var playbackStatus = "Stopped"
     private var isLoading = false
 
-    private var currentLoopStartSeconds: Double = 0
-    private var currentLoopEndSeconds: Double = 0
     private var eqGains: [Double] = (UserDefaults.standard.array(forKey: "re2play_eq_gains") as? [Double]) ?? [Double](repeating: 0.0, count: 10)
     private var eqEnabled: Bool = UserDefaults.standard.object(forKey: "re2play_eq_enabled") as? Bool ?? true
 
@@ -257,7 +254,10 @@ final class RE2WebController: NSObject, ObservableObject {
         case "setLoop":
             if let enabled = payload["enabled"] as? Bool {
                 loopEnabled = enabled
-                player?.numberOfLoops = 0
+                if let player {
+                    do { try player.setLoop(activeLoopRange(enabled: enabled)) }
+                    catch { stopPlayback(); playbackStatus = "Loop change failed: \(error.localizedDescription)" }
+                }
                 pushPlaybackState()
             }
 
@@ -367,9 +367,14 @@ final class RE2WebController: NSObject, ObservableObject {
         let samples: [Int16]
         let channels: Int
         let sampleRate: Int
-        let url: URL
-        let loopStart: Double
-        let loopEnd: Double
+        let nativeLoop: Range<Int>?
+    }
+
+    private var indexedLoop: Range<Int>?
+
+    private func activeLoopRange(enabled: Bool) -> Range<Int>? {
+        guard enabled, activeChannels > 0 else { return nil }
+        return indexedLoop ?? (0..<(activeSamples.count / activeChannels))
     }
 
     func play(item: SequenceInfo, resumeTime: TimeInterval = 0) {
@@ -377,7 +382,6 @@ final class RE2WebController: NSObject, ObservableObject {
         currentItem = item
 
         let mode = playbackMode
-        let loop = loopEnabled
         let reverb = reverbEnabled
         let gains = eqEnabled ? eqGains : []
         let base = item.name.uppercased()
@@ -396,72 +400,55 @@ final class RE2WebController: NSObject, ObservableObject {
         let worker = Task.detached(priority: .userInitiated) { () throws -> RenderedPreview in
             try Task.checkCancellation()
             let pcm: (samples: [Int16], channels: Int, sampleRate: Int)
-            let loopStart: Double
-            let loopEnd: Double
+            var loopStart: Double?
+            var loopEnd: Double?
             if mode == .bgm {
                 let parsed = try BGMParser.parse(url: item.url)
-                let first = parsed.sequences.first
-                loopStart = first?.loopStartSeconds ?? 0
-                loopEnd = first?.loopEndSeconds ?? first?.durationSeconds ?? 0
-                pcm = try RE2BGMSynthesizer.synthesize(file: parsed, loopCount: loop ? 2 : 1, reverb: reverb)
+                let sequence = parsed.sequences.max { $0.events.count < $1.events.count }
+                loopStart = sequence?.loopStartSeconds
+                loopEnd = sequence?.loopEndSeconds
+                pcm = try RE2BGMSynthesizer.synthesize(file: parsed, loopCount: 1, reverb: reverb)
             } else if let sap {
                 pcm = try RE2SAPDecoder.decode(data: Data(contentsOf: sap))
-                loopStart = 0
-                loopEnd = Double(pcm.samples.count) / Double(max(1, pcm.channels * pcm.sampleRate))
             } else {
                 throw CocoaError(.fileNoSuchFile)
             }
             try Task.checkCancellation()
             let samples = RE2Equalizer.filter(samples: pcm.samples, sampleRate: pcm.sampleRate, channels: pcm.channels, gains: gains)
             try Task.checkCancellation()
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("re2play-preview-\(UUID().uuidString).wav")
-            do {
-                try RE2SAPDecoder.writeWAV(samples: samples, channels: pcm.channels, sampleRate: pcm.sampleRate, to: url)
-                try Task.checkCancellation()
-                return RenderedPreview(samples: samples, channels: pcm.channels, sampleRate: pcm.sampleRate,
-                                       url: url, loopStart: loopStart, loopEnd: loopEnd)
-            } catch {
-                try? FileManager.default.removeItem(at: url)
-                throw error
-            }
+            let region = RE2LoopPlan.markedRange(start: loopStart, end: loopEnd, rate: pcm.sampleRate,
+                                                frames: samples.count / max(1, pcm.channels))
+            return RenderedPreview(samples: samples, channels: pcm.channels, sampleRate: pcm.sampleRate, nativeLoop: region)
         }
         playbackWorker = worker
 
         Task { [weak self] in
             do {
                 let preview = try await worker.value
-                guard let self, self.playbackRequest.current(request) else {
-                    try? FileManager.default.removeItem(at: preview.url)
-                    return
+                guard let self, self.playbackRequest.current(request) else { return }
+                self.activeSamples = preview.samples
+                self.activeChannels = preview.channels
+                self.activeSampleRate = preview.sampleRate
+                self.indexedLoop = preview.nativeLoop
+                let range = self.activeLoopRange(enabled: self.loopEnabled)
+                let newPlayer = try RE2PlaybackTransport(
+                    samples: preview.samples, channels: preview.channels, sampleRate: preview.sampleRate, loop: range
+                ) { [weak self] in
+                    guard let self, self.playbackRequest.current(request) else { return }
+                    self.playNext()
                 }
-                do {
-                    let newPlayer = try AVAudioPlayer(contentsOf: preview.url)
-                    newPlayer.volume = self.volume
-                    newPlayer.delegate = self
-                    newPlayer.prepareToPlay()
-                    if resumeTime > 0 && resumeTime < newPlayer.duration {
-                        newPlayer.currentTime = resumeTime
-                    }
-                    guard newPlayer.play() else {
-                        throw NSError(domain: "RE2PLAY", code: 1, userInfo: [NSLocalizedDescriptionKey: "The audio device did not start playback"])
-                    }
-                    self.currentLoopStartSeconds = preview.loopStart
-                    self.currentLoopEndSeconds = preview.loopEnd
-                    self.activeSamples = preview.samples
-                    self.activeChannels = preview.channels
-                    self.activeSampleRate = preview.sampleRate
-                    self.previewURL = preview.url
-                    self.player = newPlayer
-                    self.playbackWorker = nil
-                    self.isLoading = false
-                    let engine = mode == .bgm ? "SPU Synthesizer" : "Capcom Master Stream"
-                    self.playbackStatus = "Playing \(item.title) [\(engine)]"
-                    self.startProgressTimer()
-                    self.pushPlaybackState()
-                } catch {
-                    try? FileManager.default.removeItem(at: preview.url)
-                    throw error
+                newPlayer.volume = self.volume
+                if resumeTime > 0 && resumeTime < newPlayer.duration {
+                    try newPlayer.seek(to: resumeTime)
                 }
+                try newPlayer.play()
+                self.player = newPlayer
+                self.playbackWorker = nil
+                self.isLoading = false
+                let engine = mode == .bgm ? "SPU Synthesizer" : "Capcom Master Stream"
+                self.playbackStatus = "Playing \(item.title) [\(engine)]"
+                self.startProgressTimer()
+                self.pushPlaybackState()
             } catch {
                 guard let self, self.playbackRequest.current(request) else { return }
                 self.playbackWorker = nil
@@ -474,6 +461,7 @@ final class RE2WebController: NSObject, ObservableObject {
     }
 
     func togglePlayPause() {
+        if isLoading { stopPlayback(); return }
         guard let p = player else {
             if let curr = currentItem {
                 play(item: curr)
@@ -487,9 +475,11 @@ final class RE2WebController: NSObject, ObservableObject {
             playbackStatus = "Paused"
             stopProgressTimer()
         } else {
-            p.play()
-            playbackStatus = "Playing \(currentItem?.title ?? "")"
-            startProgressTimer()
+            do {
+                try p.play()
+                playbackStatus = "Playing \(currentItem?.title ?? "")"
+                startProgressTimer()
+            } catch { playbackStatus = "Could not resume: \(error.localizedDescription)" }
         }
         pushPlaybackState()
     }
@@ -502,8 +492,7 @@ final class RE2WebController: NSObject, ObservableObject {
         player = nil
         isLoading = false
         activeSamples = []
-        if let previewURL { try? FileManager.default.removeItem(at: previewURL) }
-        previewURL = nil
+        indexedLoop = nil
         playbackStatus = "Stopped"
         stopProgressTimer()
         pushPlaybackState()
@@ -528,7 +517,8 @@ final class RE2WebController: NSObject, ObservableObject {
     }
 
     func seek(to time: TimeInterval) {
-        player?.currentTime = time
+        do { try player?.seek(to: time) }
+        catch { playbackStatus = "Could not seek: \(error.localizedDescription)" }
         pushPlaybackState()
     }
 
@@ -561,15 +551,6 @@ final class RE2WebController: NSObject, ObservableObject {
         let timer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, let p = self.player, p.isPlaying else { return }
-
-                let curTime = p.currentTime
-
-                // Seamless looping at exact Capcom sequence loop boundary
-                if self.loopEnabled && self.currentLoopEndSeconds > 0.5 {
-                    if curTime >= (self.currentLoopEndSeconds - 0.04) {
-                        p.currentTime = self.currentLoopStartSeconds
-                    }
-                }
 
                 let frameIndex = Int(p.currentTime * Double(self.activeSampleRate))
                 let bands = AudioSpectrumAnalyzer.analyze(
@@ -607,6 +588,8 @@ final class RE2WebController: NSObject, ObservableObject {
         let dur = player?.duration ?? 0
         let trackName = currentItem?.name ?? ""
         let modeStr = (playbackMode == .bgm) ? "bgm" : "sap"
+        let loop = activeLoopRange(enabled: loopEnabled)
+        let rate = Double(max(1, activeSampleRate))
 
         let state: [String: Any] = [
             "isPlaying": isP,
@@ -617,8 +600,9 @@ final class RE2WebController: NSObject, ObservableObject {
             "mode": modeStr,
             "playbackStatus": playbackStatus,
             "loopEnabled": loopEnabled,
-            "loopStart": currentLoopStartSeconds,
-            "loopEnd": currentLoopEndSeconds,
+            "loopStart": Double(loop?.lowerBound ?? 0) / rate,
+            "loopEnd": Double(loop?.upperBound ?? 0) / rate,
+            "loopKind": indexedLoop == nil ? "track" : "marked",
             "eqEnabled": eqEnabled,
             "eqGains": eqGains
         ]
@@ -1091,21 +1075,5 @@ final class RE2WebController: NSObject, ObservableObject {
 
     private func evaluateJS(_ script: String) {
         webView?.evaluateJavaScript(script, completionHandler: nil)
-    }
-}
-
-extension RE2WebController: AVAudioPlayerDelegate {
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            guard self.player === player else { return }
-            if self.loopEnabled {
-                self.player?.currentTime = self.currentLoopStartSeconds
-                self.player?.play()
-                self.startProgressTimer()
-                self.pushPlaybackState()
-            } else {
-                self.playNext()
-            }
-        }
     }
 }

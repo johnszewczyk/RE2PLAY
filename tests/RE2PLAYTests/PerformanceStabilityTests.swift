@@ -40,3 +40,30 @@ final class PerformanceStabilityTests: XCTestCase {
         XCTAssertTrue(request.current(switchModes))
     }
 }
+
+extension PerformanceStabilityTests {
+    func testMarkedLoopPlanPlaysIntroOnceAndWrapsAtTheExclusiveEndFrame() {
+        let plan = RE2LoopPlan(frames: 12, start: 0, loop: 3..<8)
+        XCTAssertEqual(plan.prefix, 0..<8)
+        XCTAssertEqual((0...14).map(plan.frame(after:)), [0, 1, 2, 3, 4, 5, 6, 7, 3, 4, 5, 6, 7, 3, 4])
+        let seek = RE2LoopPlan(frames: 12, start: 5, loop: 3..<8)
+        XCTAssertEqual((0...4).map(seek.frame(after:)), [5, 6, 7, 3, 4])
+        let whole = RE2LoopPlan(frames: 8, start: 6, loop: 0..<8)
+        XCTAssertEqual((0...4).map(whole.frame(after:)), [6, 7, 0, 1, 2])
+        XCTAssertEqual(RE2LoopPlan.markedRange(start: 0.25, end: 0.75, rate: 8, frames: 8), 2..<6)
+        XCTAssertNil(RE2LoopPlan.markedRange(start: 0.25, end: 1.2, rate: 8, frames: 8))
+        XCTAssertNil(RE2LoopPlan.markedRange(start: .infinity, end: 1, rate: 8, frames: 8))
+    }
+
+    @MainActor
+    func testNativeOfflineTransportQueuesIntroAndRepeatedSampleFrames() throws {
+        let samples = ([512, 1024, 2048, 4096, 8192, 16384] as [Int16]).flatMap { [$0, -$0] }
+        let player = try RE2PlaybackTransport(samples: samples, channels: 2, sampleRate: 44100,
+                                              loop: 1..<4, offline: true) { XCTFail("Loop must not end") }
+        defer { player.stop() }
+        try player.play()
+        let output = try player.renderOffline(frames: 12)
+        let expected = [512, 1024, 2048, 4096, 1024, 2048, 4096, 1024, 2048, 4096, 1024, 2048].map { Float($0) / 32768 }
+        XCTAssertEqual(output, expected)
+    }
+}

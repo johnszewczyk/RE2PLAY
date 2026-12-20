@@ -4,7 +4,7 @@ A native macOS audio workstation for the **1998 Resident Evil 2 PC release**. It
 
 - **BGM synthesis:** reads pQES sequence events and VAB sample banks from PC `.BGM` files, then renders stereo PCM using software synthesis.
 - **Original recordings:** decodes the PC port's `.SAP` audio.
-- **Playback:** loop controls, a spectrum display, a graphic equalizer, and FLAC export. The export path uses un-equalized audio.
+- **Playback:** continuous native loops for tracks with valid loop points, separate Track Inspector and Now Playing views, a spectrum display, a graphic equalizer, and FLAC export. The export path uses un-equalized audio.
 
 This is a research implementation, not a claim of hardware-accurate SPU emulation, perfect loop parity, or full game sound support. The PlayStation and Nintendo 64 releases are not supported by this player.
 
@@ -14,6 +14,7 @@ Requires macOS 13 or later and the Swift 5.9+ toolchain (Xcode or Xcode Command 
 
 ```sh
 swift test
+node tests/playback-state.test.cjs # optional UI-state regression test; requires Node.js
 ./launch.sh install
 open "$HOME/Applications/RE2PLAY.app"
 ```

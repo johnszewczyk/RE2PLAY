@@ -1,0 +1,199 @@
+import AVFoundation
+import Foundation
+
+/// A playback plan in rendered PCM frames. Loop ranges never include the end frame.
+struct RE2LoopPlan: Equatable {
+    let prefix: Range<Int>
+    let loop: Range<Int>?
+
+    init(frames: Int, start: Int, loop: Range<Int>?) {
+        let limit = max(0, frames)
+        let requested = max(0, min(start, limit))
+        if let loop, loop.lowerBound >= 0, loop.upperBound <= limit, !loop.isEmpty {
+            let initial = requested < loop.upperBound ? requested : loop.lowerBound
+            prefix = initial..<loop.upperBound
+            self.loop = loop
+        } else {
+            prefix = requested..<limit
+            self.loop = nil
+        }
+    }
+
+    func frame(after elapsed: Int) -> Int {
+        let elapsed = max(0, elapsed)
+        if elapsed < prefix.count { return prefix.lowerBound + elapsed }
+        guard let loop else { return prefix.upperBound }
+        return loop.lowerBound + (elapsed - prefix.count) % loop.count
+    }
+
+    static func markedRange(start: Double?, end: Double?, rate: Int, frames: Int) -> Range<Int>? {
+        guard rate > 0, frames > 0, let start, let end, start.isFinite, end.isFinite,
+              start >= 0, end > start else { return nil }
+        let scaledStart = (start * Double(rate)).rounded()
+        let scaledEnd = (end * Double(rate)).rounded()
+        guard scaledStart >= 0, scaledEnd <= Double(frames), scaledEnd > scaledStart else { return nil }
+        return Int(scaledStart)..<Int(scaledEnd)
+    }
+}
+
+/// Plays the intro/tail once, then queues one native sample buffer with AVAudioPlayerNode.loops.
+/// No timer seeks, repeated callbacks, or duplicated synthesized loop audio are needed.
+@MainActor
+final class RE2PlaybackTransport {
+    private let node = AVAudioPlayerNode()
+    private let engine = AVAudioEngine()
+    private let format: AVAudioFormat
+    private let samples: [Int16]
+    private let channels: Int
+    private let sampleRate: Int
+    private let totalFrames: Int
+    private let completion: @MainActor () -> Void
+
+    private var scheduleID: UInt64 = 0
+    private var scheduled = false
+    private var position = 0
+    private var plan: RE2LoopPlan
+    private var loops: Range<Int>?
+
+    init(samples: [Int16], channels: Int, sampleRate: Int, loop: Range<Int>?, offline: Bool = false, completion: @escaping @MainActor () -> Void) throws {
+        guard channels > 0, sampleRate > 0, samples.count >= channels,
+              let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: AVAudioChannelCount(channels)) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.format = format
+        self.samples = samples
+        self.channels = channels
+        self.sampleRate = sampleRate
+        self.totalFrames = samples.count / channels
+        self.loops = loop
+        self.plan = RE2LoopPlan(frames: samples.count / channels, start: 0, loop: loop)
+        self.completion = completion
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        if offline { try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024) }
+    }
+
+    /// Renders through the same scheduling path without opening the system audio output.
+    func renderOffline(frames: Int) throws -> [Float] {
+        guard engine.isInManualRenderingMode, frames > 0, frames <= 1024,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let status = try engine.renderOffline(AVAudioFrameCount(frames), to: buffer)
+        guard status == .success, let channel = buffer.floatChannelData?.pointee else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    }
+
+    var duration: Double { Double(totalFrames) / Double(sampleRate) }
+    var isPlaying: Bool { node.isPlaying && scheduled }
+    var volume: Float {
+        get { node.volume }
+        set { node.volume = newValue }
+    }
+
+    var currentTime: Double {
+        let frame: Int
+        if isPlaying, let time = node.lastRenderTime, let at = node.playerTime(forNodeTime: time),
+           at.sampleTime >= 0 {
+            frame = plan.frame(after: Int(at.sampleTime))
+        } else {
+            frame = position
+        }
+        return Double(frame) / Double(sampleRate)
+    }
+
+    func play() throws {
+        if isPlaying { return }
+        if !engine.isRunning { try engine.start() }
+        if !scheduled {
+            if position >= totalFrames { position = 0 }
+            try queue(from: position)
+        }
+        node.play()
+    }
+
+    func pause() {
+        guard isPlaying else { return }
+        position = frames(for: currentTime)
+        node.pause()
+    }
+
+    func stop() {
+        scheduleID &+= 1
+        scheduled = false
+        node.stop()
+        engine.stop()
+        position = 0
+    }
+
+    func seek(to time: Double) throws {
+        try requeue(from: frames(for: time))
+    }
+
+    func setLoop(_ range: Range<Int>?) throws {
+        guard loops != range else { return }
+        let frame = frames(for: currentTime)
+        loops = range
+        try requeue(from: frame)
+    }
+
+    private func frames(for time: Double) -> Int {
+        guard time.isFinite else { return 0 }
+        return Int((max(0, min(time, duration)) * Double(sampleRate)).rounded())
+    }
+
+    private func requeue(from frame: Int) throws {
+        let resume = isPlaying
+        scheduleID &+= 1
+        scheduled = false
+        node.stop()
+        position = frame
+        if resume { try play() }
+    }
+
+    private func buffer(for frames: Range<Int>) throws -> AVAudioPCMBuffer {
+        guard !frames.isEmpty, frames.count <= Int(UInt32.max), frames.lowerBound >= 0, frames.upperBound <= totalFrames,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames.count)),
+              let dst = buffer.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
+        buffer.frameLength = AVAudioFrameCount(frames.count)
+        let up = Float(32768)
+        samples.withUnsafeBufferPointer { source in
+            for c in 0..<channels {
+                let target = dst[c]
+                var offset = frames.lowerBound * channels + c
+                for i in 0..<frames.count {
+                    target[i] = Float(source[offset]) / up
+                    offset += channels
+                }
+            }
+        }
+        return buffer
+    }
+
+    private func queue(from frame: Int) throws {
+        let next = RE2LoopPlan(frames: totalFrames, start: frame, loop: loops)
+        guard !next.prefix.isEmpty else { return }
+        let prefix = try buffer(for: next.prefix)
+        let repeating = try next.loop.map { $0 == next.prefix ? prefix : try buffer(for: $0) }
+        plan = next
+        position = next.prefix.lowerBound
+        let id = scheduleID
+        if let repeating {
+            if prefix !== repeating { node.scheduleBuffer(prefix) }
+            node.scheduleBuffer(repeating, at: nil, options: [.loops])
+        } else {
+            node.scheduleBuffer(prefix, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.scheduleID == id, self.scheduled else { return }
+                    self.scheduled = false
+                    self.position = self.totalFrames
+                    self.node.stop()
+                    self.completion()
+                }
+            }
+        }
+        scheduled = true
+    }
+}
