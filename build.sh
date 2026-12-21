@@ -40,5 +40,8 @@ export SWIFTPM_MODULECACHE_OVERRIDE="$BUILD_DIR/module-cache"
 export XDG_CACHE_HOME="$BUILD_DIR/cache"
 
 cd "$ROOT_DIR"
-swift build --build-path "$BUILD_DIR" --configuration "$CONFIGURATION" --product re2play
+# Keep the argument array nonempty for macOS Bash 3.2 with nounset.
+args=(--build-path "$BUILD_DIR" --configuration "$CONFIGURATION" --product re2play)
+if [[ -n "${RE2PLAY_BUILD_JOBS:-}" ]]; then args+=(--jobs "$RE2PLAY_BUILD_JOBS"); fi
+swift build "${args[@]}"
 echo "$EXECUTABLE"

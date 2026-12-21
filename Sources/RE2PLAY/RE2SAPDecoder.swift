@@ -53,7 +53,7 @@ struct RE2SAPDecoder {
             throw RE2SAPError.notRIFF
         }
         let body = data.dropFirst(8)
-        guard body.count > 12 else { throw RE2SAPError.notRIFF }
+        guard body.count > 12, body.dropFirst(8).prefix(4).elementsEqual("WAVE".utf8) else { throw RE2SAPError.notRIFF }
 
         var pos = 12
         var fmt: [UInt8]? = nil
@@ -74,19 +74,20 @@ struct RE2SAPDecoder {
                 audio = Array(body[start..<end])
                 break
             }
-            pos += 8 + size
+            pos += 8 + size + size % 2
         }
         guard let fmt, fmt.count >= 16 else { throw RE2SAPError.badFormat }
         let wFormat = Int(fmt[0]) | Int(fmt[1]) << 8
         let channels = Int(fmt[2]) | Int(fmt[3]) << 8
         let sampleRate = Int(fmt[4]) | Int(fmt[5]) << 8 | Int(fmt[6]) << 16 | Int(fmt[7]) << 24
         let blockAlign = Int(fmt[12]) | Int(fmt[13]) << 8
-        guard wFormat == 2, channels >= 1, channels <= 2, blockAlign > 0 else {
+        guard wFormat == 2, channels >= 1, channels <= 2, (8000...192000).contains(sampleRate),
+              blockAlign >= 7 * channels, audio.count >= blockAlign else {
             throw RE2SAPError.badFormat
         }
 
         let normalizedAudio = normalizeTransportFrames(audio, channels: channels, blockAlign: blockAlign)
-        let samples = decodeBlocks(normalizedAudio, channels: channels, blockAlign: blockAlign)
+        let samples = try decodeBlocks(normalizedAudio, channels: channels, blockAlign: blockAlign)
         return (samples, channels, sampleRate)
     }
 
@@ -123,13 +124,17 @@ struct RE2SAPDecoder {
         return valid
     }
 
-    private static func decodeBlocks(_ audio: [UInt8], channels: Int, blockAlign: Int) -> [Int16] {
+    private static func decodeBlocks(_ audio: [UInt8], channels: Int, blockAlign: Int) throws -> [Int16] {
         let headerSize = channels == 1 ? 7 : 14
         var output: [Int16] = []
-        output.reserveCapacity((audio.count / blockAlign) * (channels == 1 ? 1012 : 2024))
+        output.reserveCapacity(audio.count * 2)
 
         var offset = 0
         while offset + blockAlign <= audio.count {
+            try Task.checkCancellation()
+            guard audio[offset..<(offset + channels)].allSatisfy({ Int($0) < adpcmCoefficients.count }) else {
+                throw RE2SAPError.badFormat
+            }
             let block = Array(audio[offset..<offset + blockAlign])
             if channels == 1 {
                 let predictor = Int(block[0])
@@ -185,17 +190,14 @@ struct RE2SAPDecoder {
     }
 
     private static func expandDelta(_ nibble: Int, _ delta: Int) -> Int {
-        max(16, (adpcmAdaptation[nibble] * delta) >> 8)
+        min(Int(Int32.max), max(16, (adpcmAdaptation[nibble] * delta) >> 8))
     }
 
-    /// Write decoded PCM to a temp WAV file for playback.
-    /// The samples are peak-normalized to ~85% of full scale so tracks that the
-    /// game encoded at a low level remain clearly audible on playback.
+    /// Preserve the decoder or synthesizer's PCM exactly for lossless export.
     static func writeWAV(samples: [Int16], channels: Int, sampleRate: Int, to url: URL) throws {
-        let targetPeak = 28000.0
-        var peak = 1.0
-        for s in samples { peak = max(peak, Double(abs(Int(s)))) }
-        let gain = min(targetPeak / peak, 8.0)
+        guard (1...2).contains(channels), (1...192000).contains(sampleRate),
+              !samples.isEmpty, samples.count % channels == 0,
+              samples.count <= (Int(UInt32.max) - 36) / 2 else { throw RE2SAPError.badFormat }
 
         var wav = Data()
         func u32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
@@ -214,13 +216,7 @@ struct RE2SAPDecoder {
         wav.append(u16(16))
         wav.append(Data("data".utf8))
         wav.append(u32(UInt32(dataSize)))
-        var pcm = Data()
-        pcm.reserveCapacity(dataSize)
-        for s in samples {
-            let scaled = Int16(max(-32768, min(32767, Int(Double(s) * gain))))
-            withUnsafeBytes(of: scaled.littleEndian) { pcm.append(contentsOf: $0) }
-        }
-        wav.append(pcm)
+        samples.withUnsafeBytes { wav.append(contentsOf: $0) } // macOS is little-endian
         try wav.write(to: url, options: .atomic)
     }
 }

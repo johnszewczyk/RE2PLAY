@@ -13,3 +13,11 @@
 *.avi
 *.BGM
 *.SAP
+
+# Local SPU comparison output
+*.raw
+*.s16
+*.ram
+*.pb
+*.mcd
+__pycache__/

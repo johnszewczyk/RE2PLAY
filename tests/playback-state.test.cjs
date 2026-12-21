@@ -5,6 +5,8 @@ const vm = require('node:vm');
 
 const web = fs.readFileSync(path.join(__dirname, '../Sources/RE2PLAY/WebContent.swift'), 'utf8');
 const source = web.slice(web.indexOf('function setPlayerIcon('), web.indexOf('window.setBGMInfo ='))
+  + web.slice(web.indexOf('function clearInspection('), web.indexOf('function trackText('))
+  + web.slice(web.indexOf('function syncMode('), web.indexOf('function toggleReverb('))
   + web.slice(web.indexOf('function selectTrack('), web.indexOf('// High-precision smooth'));
 const classes = () => {
   const set = new Set();
@@ -15,7 +17,7 @@ const classes = () => {
 };
 const element = () => ({
   textContent: '', innerHTML: '', dataset: {}, classList: classes(),
-  style: { setProperty() {} }, setAttribute(key, value) { this[key] = value; }
+  scrollIntoView() {}, style: { setProperty() {} }, setAttribute(key, value) { this[key] = value; }
 });
 const elements = new Map();
 const byId = id => {
@@ -37,7 +39,7 @@ const ui = vm.createContext({
   currentMode: 'bgm', reverbEnabled: false, loopEnabled: false, eqEnabled: true, eqGains: [],
   loopStartSec: 0, loopEndSec: 0, lastPlaybackSync: {}, performance: { now: () => 0 },
   send: (channel, payload) => actions.push([channel, payload?.name]), formatTime: () => '0:00',
-  startSynthesisGauge() {}, finishSynthesisGauge() {}, updateEqUI() {},
+  listeningCursor: { select() {} }, updateEqUI() {},
 });
 const actions = [];
 vm.runInContext(source, ui);
@@ -72,3 +74,15 @@ assert.equal(byId('playBtnText').textContent, 'Pause inspected track');
 ui.togglePlaySelected();
 assert.deepEqual(actions.at(-1), ['togglePlayPause', undefined]);
 console.log('Inspector independent from transport; native next/previous and Inspect Now Playing passed.');
+
+native('MAIN0C', false);
+assert.equal(byId('playBtnText').textContent, 'Resume inspected track');
+ui.togglePlaySelected();
+assert.deepEqual(actions.at(-1), ['togglePlayPause', undefined]);
+ui.window.updatePlaybackState({trackName: '', mode: 'sap', duration: 0, isPlaying: false});
+assert.equal(byId('nowTitle').textContent, 'No track');
+assert.equal(byId('scrubber').disabled, true);
+assert.equal(byId('inspectPlay').disabled, true);
+assert.equal(byId('exportButton').disabled, true);
+assert.equal(byId('reverbToggle').disabled, true);
+assert.equal(byId('scrubberLoopRegion').style.display, 'none');

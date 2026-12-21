@@ -1,41 +1,6 @@
 import AVFoundation
 import Foundation
 
-/// A playback plan in rendered PCM frames. Loop ranges never include the end frame.
-struct RE2LoopPlan: Equatable {
-    let prefix: Range<Int>
-    let loop: Range<Int>?
-
-    init(frames: Int, start: Int, loop: Range<Int>?) {
-        let limit = max(0, frames)
-        let requested = max(0, min(start, limit))
-        if let loop, loop.lowerBound >= 0, loop.upperBound <= limit, !loop.isEmpty {
-            let initial = requested < loop.upperBound ? requested : loop.lowerBound
-            prefix = initial..<loop.upperBound
-            self.loop = loop
-        } else {
-            prefix = requested..<limit
-            self.loop = nil
-        }
-    }
-
-    func frame(after elapsed: Int) -> Int {
-        let elapsed = max(0, elapsed)
-        if elapsed < prefix.count { return prefix.lowerBound + elapsed }
-        guard let loop else { return prefix.upperBound }
-        return loop.lowerBound + (elapsed - prefix.count) % loop.count
-    }
-
-    static func markedRange(start: Double?, end: Double?, rate: Int, frames: Int) -> Range<Int>? {
-        guard rate > 0, frames > 0, let start, let end, start.isFinite, end.isFinite,
-              start >= 0, end > start else { return nil }
-        let scaledStart = (start * Double(rate)).rounded()
-        let scaledEnd = (end * Double(rate)).rounded()
-        guard scaledStart >= 0, scaledEnd <= Double(frames), scaledEnd > scaledStart else { return nil }
-        return Int(scaledStart)..<Int(scaledEnd)
-    }
-}
-
 /// Plays the intro/tail once, then queues one native sample buffer with AVAudioPlayerNode.loops.
 /// No timer seeks, repeated callbacks, or duplicated synthesized loop audio are needed.
 @MainActor
@@ -43,7 +8,7 @@ final class RE2PlaybackTransport {
     private let node = AVAudioPlayerNode()
     private let engine = AVAudioEngine()
     private let format: AVAudioFormat
-    private let samples: [Int16]
+    private var samples: [Int16]
     private let channels: Int
     private let sampleRate: Int
     private let totalFrames: Int
@@ -95,6 +60,30 @@ final class RE2PlaybackTransport {
         set { node.volume = newValue }
     }
 
+    /// Read on the main actor only while diagnostics are enabled. Never uses the wrapped loop position.
+    func performanceClock() -> (frame: Int64?, epoch: UInt64, sampleRate: Double) {
+        guard isPlaying, engine.isRunning, let time = node.lastRenderTime,
+              let at = node.playerTime(forNodeTime: time), at.isSampleTimeValid, at.sampleTime >= 0 else {
+            return (nil, scheduleID, 0)
+        }
+        // A finite scheduled buffer approaching its natural end may legitimately stop advancing.
+        if plan.loop == nil && Int64(plan.prefix.count) - at.sampleTime <= Int64(sampleRate * 3) {
+            return (nil, scheduleID, 0)
+        }
+        return (at.sampleTime, scheduleID, at.sampleRate)
+    }
+
+    func performanceOutput() -> RE2PerformanceDiagnostics.Output? {
+        guard engine.isRunning, scheduled else { return nil }
+        let output = engine.outputNode.outputFormat(forBus: 0)
+        guard output.sampleRate > 0, output.channelCount > 0 else { return nil }
+        let includesPrefix = plan.loop == nil || deClick || plan.loop != plan.prefix
+        let buffers = (includesPrefix ? 1 : 0) + (plan.loop == nil ? 0 : 1)
+        let frames = (includesPrefix ? plan.prefix.count : 0) + (plan.loop?.count ?? 0)
+        return .init(sampleRate: output.sampleRate, channels: Int(output.channelCount),
+                     queuedBuffers: buffers, scheduledFrames: frames)
+    }
+
     var currentTime: Double {
         let frame: Int
         if isPlaying, let time = node.lastRenderTime, let at = node.playerTime(forNodeTime: time),
@@ -128,6 +117,13 @@ final class RE2PlaybackTransport {
         node.stop()
         engine.stop()
         position = 0
+    }
+
+    func replaceSamples(_ replacement: [Int16]) throws {
+        guard replacement.count == samples.count else { throw CocoaError(.fileReadCorruptFile) }
+        let frame = frames(for: currentTime)
+        samples = replacement
+        try requeue(from: frame)
     }
 
     func seek(to time: Double) throws {

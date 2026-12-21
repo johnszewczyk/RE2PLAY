@@ -117,6 +117,8 @@ struct VABProgram {
 }
 
 struct VABTone {
+    let priority: Int
+    let reverb: Bool
     let centerKey: Int
     let shift: Int
     let keyLow: Int
@@ -163,6 +165,24 @@ struct BGMFile {
     /// Match the synthesizer’s default sequence selection for inspection and playback.
     var primarySequence: BGMSequence? { sequences.max { $0.events.count < $1.events.count } }
 
+    /// Count note-on requests that cannot resolve to a program in this cue's local bank.
+    /// This measures program coverage only. It cannot confirm sample or game routing.
+    var missingProgramNotes: Int {
+        guard let sequence = primarySequence else { return 0 }
+        let available = Set(vabs.first?.tones.map(\.program) ?? [])
+        var programs: [Int: Int] = [:]
+        var missing = 0
+        for event in sequence.events {
+            switch event.kind {
+            case .programChange: programs[event.channel] = event.a
+            case .noteOn:
+                if !available.contains(programs[event.channel, default: 0]) { missing += 1 }
+            default: break
+            }
+        }
+        return missing
+    }
+
     var containerValid: Bool { !sequences.isEmpty }
 
     // Counts for MAIN files (1 seq) and SUB files (2 seq) match convention.
@@ -190,21 +210,25 @@ enum BGMParser {
     private static let seqMagic: [UInt8] = Array("pQES".utf8)
     private static let vabMagic: [UInt8] = Array("pBAV".utf8)
 
-    static func parse(url: URL) throws -> BGMFile {
+    static func parse(url: URL, includeSoundBanks: Bool = true) throws -> BGMFile {
         guard let data = try? Data(contentsOf: url) else { throw BGMParseError.notReadable }
         let bytes = [UInt8](data)
 
+        let index = parseFooter(bytes)
         var seqOffsets: [Int] = []
         var vabOffsets: [Int] = []
-        var i = 0
-        while i + 4 <= bytes.count {
-            if Array(bytes[i..<i+4]) == seqMagic { seqOffsets.append(i) }
-            if Array(bytes[i..<i+4]) == vabMagic { vabOffsets.append(i) }
-            i += 1
+        // Keep the source-only duration index free of any bank parsing or sample decoding.
+        if index == nil {
+            var i = 0
+            while i + 4 <= bytes.count {
+                if bytes[i] == 112 {
+                    if bytes[i+1] == 81 && bytes[i+2] == 69 && bytes[i+3] == 83 { seqOffsets.append(i) }
+                    if bytes[i+1] == 66 && bytes[i+2] == 65 && bytes[i+3] == 86 { vabOffsets.append(i) }
+                }
+                i += 1
+            }
+            guard !seqOffsets.isEmpty else { throw BGMParseError.missingSequence }
         }
-        guard !seqOffsets.isEmpty else { throw BGMParseError.missingSequence }
-
-        let index = parseFooter(bytes)
         let indexedSequenceOffsets = index?.sequenceOffsets ?? seqOffsets
         let indexedVABOffsets = index.map { [$0.vhOffset] } ?? vabOffsets
 
@@ -214,18 +238,38 @@ enum BGMParser {
             if let index {
                 end = index.sequenceOffsets.first(where: { $0 > off }) ?? index.vhOffset
             } else {
-                let endCandidates = seqOffsets.filter { $0 > off } + vabOffsets + [bytes.count]
+                let endCandidates = (seqOffsets + vabOffsets).filter { $0 > off } + [bytes.count]
                 end = endCandidates.min() ?? bytes.count
             }
+            guard off + 15 <= end else { throw BGMParseError.missingSequence }
             sequences.append(parseSequence(bytes, at: off, regionEnd: end))
         }
 
         var vabs: [BGMVAB] = []
-        for off in indexedVABOffsets {
+        for off in indexedVABOffsets where includeSoundBanks {
             if let vab = parseVAB(bytes, at: off, indexed: index != nil) { vabs.append(vab) }
         }
 
         return BGMFile(url: url, sequences: sequences, vabs: vabs, index: index)
+    }
+
+    static func playlistDuration(url: URL, sequenceIndex: Int? = nil) -> (seconds: Int, loopBoundary: Bool)? {
+        guard let file = try? parse(url: url, includeSoundBanks: false) else { return nil }
+        let selection: BGMSequence?
+        if let i = sequenceIndex {
+            guard file.sequences.indices.contains(i) else { return nil }
+            selection = file.sequences[i]
+        } else {
+            selection = file.primarySequence
+        }
+        guard let seq = selection,
+              seq.resolution > 0, seq.tempo > 0 else { return nil }
+        let loopBoundary = seq.loopStartTick.flatMap { start in
+            seq.loopEndTick.map { $0 > start }
+        } ?? false
+        guard let seconds = loopBoundary ? seq.loopEndSeconds : (seq.endsCleanly ? seq.durationSeconds : nil),
+              seconds.isFinite, seconds > 0, seconds <= 86_400 else { return nil }
+        return (Int(seconds.rounded()), loopBoundary)
     }
 
     // MARK: - Sequence
@@ -497,7 +541,8 @@ enum BGMParser {
                     let sample = readU16LE(bytes, base + 22) & 0x7fff
                     let vol = Int(bytes[base+2])
                     let pan = Int(bytes[base+3])
-                    tones.append(VABTone(centerKey: center,
+                    tones.append(VABTone(priority: Int(bytes[base]), reverb: bytes[base+1] & 4 != 0,
+                                         centerKey: center,
                                          shift: shift,
                                          keyLow: keyLow,
                                          keyHigh: keyHigh,

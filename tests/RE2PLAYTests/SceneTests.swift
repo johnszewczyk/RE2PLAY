@@ -1,0 +1,110 @@
+import XCTest
+
+@testable import RE2PLAY
+
+final class SceneTests: XCTestCase {
+  func testHeldVoicesKeepTheirPanAcrossCutsAndLoop() {
+    let notes = [0, 2].map {
+      SceneNote(
+        start: $0, program: 0, key: 60, pitch: 4096, velocity: 127, toneVolume: 127, tonePan: 64,
+        channelPan: 64, samples: [1, 1, 1])
+    }
+    let plan = RE2LoopPlan(frames: 4, start: 0, loop: 0..<4)
+    let bus = SceneBus(
+      [SIMD2(16383, 0), SIMD2(0, 16383)].map {
+        SceneSet.Clip(notes: notes, gains: [$0, $0], plan: plan, group: 0)
+      })
+    func read(_ slot: Int, _ n: Int) -> [[Float]] {
+      var l = [Float](repeating: 0, count: n)
+      var r = l
+      bus.select(.init(slot: slot))
+      bus.fill(n, &l, &r)
+      return [l, r]
+    }
+    let unity: Float = 32764.0 / 32768  // two stages at 0x3fff
+    XCTAssertEqual(read(0, 1), [[unity], [0]])
+    XCTAssertEqual(read(1, 3), [[unity, unity, 0], [0, unity, unity]])
+    XCTAssertEqual(read(0, 1), [[unity], [unity]])
+    XCTAssertEqual(read(-1, 1), [[0], [0]])
+  }
+
+  func verifyKendo(_ clip: SceneSet.Clip) throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("docs/kendo-voices.csv")
+    let rows = try String(contentsOf: url).split(separator: "\n").dropFirst().map {
+      $0.split(separator: ",").compactMap { Int($0) }
+    }
+    XCTAssertEqual(rows.count, 93)
+    let actual = clip.notes.enumerated().map { i, n in
+      [n.start, n.program, n.key, n.pitch, clip.gains[i].x, clip.gains[i].y]
+    }
+    XCTAssertEqual(actual.count, rows.count)
+    for (r, attack) in zip(rows, actual) {
+      let expected = [(r[9] - 475) * 735, r[1], r[2], r[12], r[13], r[14]]
+      XCTAssertEqual(attack, expected, "Key-on order or registers at tick \(r[0])")
+    }
+    let held = try XCTUnwrap(clip.notes.firstIndex(where: { $0.key == 77 && $0.program == 5 }))
+    let fade = try String(
+      contentsOf: url.deletingLastPathComponent().appendingPathComponent("kendo-fade.csv")
+    )
+    .split(separator: "\n").dropFirst().compactMap { Int($0.split(separator: ",")[1]) }
+    XCTAssertEqual(fade.count, 90)
+    XCTAssertEqual((0..<90).map { clip.fade[$0 * clip.notes.count + held].x }, fade)
+    XCTAssertEqual(clip.fade[held].x, 1411)
+    XCTAssertEqual(clip.fade[89 * clip.notes.count + held].x, 47)
+  }
+
+  @MainActor
+  func testOpeningRooms() throws {
+    guard let path = ProcessInfo.processInfo.environment["RE2PLAY_TEST_BGM_DIR"] else {
+      throw XCTSkip("Requires local BGM")
+    }
+    let root = URL(fileURLWithPath: path)
+    let files = ["MAIN0B", "SUB_01", "MAIN01", "SUB_00", "MAIN00"].map {
+      root.appendingPathComponent($0 + ".BGM")
+    }
+    let set = try SceneSet(RoomCatalog.shared.build(files: files, recordings: []))
+    XCTAssertEqual(set.clips.count, 15)
+    XCTAssertEqual(set.cues.map(\.count), [9, 4, 8])
+    XCTAssertEqual(set.cues[1].map { $0.slot < 0 }, [true, false, false, true])
+    XCTAssertTrue(set.cues[1][2].levels.contains("SUB_00  ·  Bank 89/64"))
+    XCTAssertEqual(Set(set.cues[2].map(\.slot)).count, 3)
+    for (r, row) in set.cues.enumerated() where r != 1 {
+      for cue in row {
+        let clip = set.clips[cue.slot]
+        XCTAssertNotNil(clip.plan.loop)
+        XCTAssertEqual(clip.plan, set.clips[row[0].slot].plan)
+      }
+    }
+    try verifyKendo(set.clips[set.cues[1][2].slot])
+    let replay = SceneBus(set.clips)
+    replay.select(.init(slot: set.cues[0][0].slot, replay: 1, destination: set.cues[0][1].slot))
+    func peak(_ frames: Int) -> Float {
+      var l = [Float](repeating: 0, count: frames)
+      var r = l
+      replay.fill(frames, &l, &r)
+      return l.reduce(Float.zero) { max($0, abs($1)) }
+    }
+    XCTAssertEqual(peak(223 * 735), 0)
+    XCTAssertGreaterThan(peak(100 * 735), 0)
+    replay.select(.init(slot: set.cues[1][1].slot, replay: 2, destination: set.cues[1][2].slot))
+    XCTAssertGreaterThan(peak(475 * 735), 0)
+    // The pre-transition voices stop, but their shared reverb decays.
+    XCTAssertGreaterThan(peak(5 * 735), 0)
+    XCTAssertGreaterThan(peak(10 * 735), 0)
+    let player = ScenePlayer(set)
+    try player.offline()
+    for (room, cue) in [(0, 0), (0, 8), (1, 1), (1, 2), (1, 3), (2, 5)] {
+      try player.change(room, cue, overlay: room == 0, playing: true)
+      let levels = try (0..<32).map { _ in try player.peak() }
+      if room == 1 && cue == 3 {
+        XCTAssertLessThanOrEqual(levels.last!, 2.0 / 32768)
+      } else {
+        XCTAssertGreaterThan(levels.max()!, 0)
+      }
+      try player.change(room, cue, overlay: false, playing: false)
+    }
+    player.stop()
+  }
+}

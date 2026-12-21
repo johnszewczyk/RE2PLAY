@@ -1,38 +1,28 @@
 # RE2PLAY
 
-A native macOS audio workstation for the **1998 Resident Evil 2 PC release**. It plays music from user-supplied game data, not the game itself. No game files, disc images, soundtracks, or recordings are included.
+RE2PLAY is a Mac music player for the 1998 PC release of **Resident Evil 2**. Listen to the original recordings, hear the music rebuilt from the game's sequences and instruments, or explore how the soundtrack changes as you move through a room.
 
-- **BGM synthesis:** reads pQES sequence events and VAB sample banks from PC `.BGM` files, then renders stereo PCM using software synthesis.
-- **Original recordings:** decodes the PC port's `.SAP` audio.
-- **Playback:** continuous native loops for tracks with valid loop points, separate Track Inspector and Now Playing views, a spectrum display, a graphic equalizer, and FLAC export. The export path uses un-equalized audio.
+Bring your own PC game files. No game data or recordings are included.
 
-**De-click** is off by default. It smooths the first 4 ms of each repeated loop pass during preview only. It does not move the loop boundaries or change exported audio.
+## Try it
 
-This is a research implementation, not a claim of hardware-accurate SPU emulation, perfect loop parity, or full game sound support. The PlayStation and Nintendo 64 releases are not supported by this player.
+1. Open **Audio Source** and choose a folder containing extracted `.BGM` and `.SAP` files. You can also use the original PC discs in raw Mode 2/2352 BIN/CUE format.
+2. Pick a track. Switch between synthesized music and the SAP recording when available. Inspect the instruments, loop a track, adjust the EQ or export a FLAC.
+3. Open **Full Studio → Room Mixer**. Choose **R100-0B01** for the street or **R101-41C0** for Kendo's gun shop. Open **Live Scenes → Replay trace** to hear the music change on the game's timing.
 
-## Build
+Curious about a cutscene? In **SUB Study**, try **SUB_00** with the **MAIN01** bank. The gun shop cue borrows its instruments from that bank.
 
-Requires macOS 13 or later and the Swift 5.9+ toolchain (Xcode or Xcode Command Line Tools). There are no Swift package dependencies outside the system frameworks.
+## Build and open
+
+On macOS 13 or later with Swift 5.9 or newer, run these commands in the project folder.
 
 ```sh
-swift test
-node tests/playback-state.test.cjs # optional UI-state regression test; requires Node.js
 ./launch.sh install
 open "$HOME/Applications/RE2PLAY.app"
 ```
 
-Use the **Audio Source** control to choose a directory of clean, pre-extracted PC `.BGM` and `.SAP` files. The app can also extract the relevant files from the original PC release's raw Mode 2/2352 disc images, including a matching `.cue` and `.bin` pair. The image reader does not support arbitrary cooked ISO images. Use game data from your own copy.
+The player uses PC data. PlayStation emulator captures help check the sound. Live Scenes covers the three opening rooms and leaves out dialogue and sound effects.
 
-For FLAC export, RE2PLAY can use the system encoder, the FLAC command-line tool, or FFmpeg. Tests that require original PC data are skipped by default. To run them, set `RE2PLAY_TEST_BGM_DIR` to the directory containing extracted `.BGM` and `.SAP` files. Set `RE2PLAY_TEST_DISC_DIR` to the original PC disc-image directory for optional original-disc verification. The bundled tests do not redistribute any game data.
+[Room Mixer](docs/room-mixer.md) · [Live Scenes](docs/live-scenes.md) · [Audio comparisons](docs/spu.md) · [Build and test notes](docs/audio-pipeline.md)
 
-For implementation entry points and what has not been verified, see [the audio pipeline](docs/audio-pipeline.md).
-
-## Related work and attribution
-
-[OpenBiohazard2](https://github.com/OpenBiohazard2/OpenBiohazard2) is Samuel Yuan's separate Go/OpenGL reimplementation of the game engine. Its [VAB reader](https://github.com/OpenBiohazard2/OpenBiohazard2/blob/master/fileio/vab.go) was a reference for the bank layout; the [PSX-SPX file format documentation](https://psx-spx.consoledev.net/cdromfileformats/) provided further context. RE2PLAY is neither a fork nor an official integration. Its Swift playback path is designed for the PC release's audio data.
-
-See [the OpenBiohazard2 MIT notice](LICENSES/OpenBiohazard2-MIT.txt) for that upstream project. That notice does not license RE2PLAY itself. The RE2PLAY source is publicly visible; this release does not specify a separate reuse license for the original RE2PLAY code.
-
-Resident Evil and Biohazard are Capcom properties. This is an independent fan project and is not affiliated with Capcom.
-
-See the [audio accuracy audit](docs/ACCURACY-AUDIT.md) for the limits of the reference material and how sequence selection is shared across the player.
+Independent fan project. Resident Evil and Biohazard belong to Capcom. The [OpenBiohazard2 VAB reader](https://github.com/OpenBiohazard2/OpenBiohazard2/blob/master/fileio/vab.go) informed the bank layout. Its [MIT notice](LICENSES/OpenBiohazard2-MIT.txt) applies to that project. RE2PLAY has no separate reuse license.

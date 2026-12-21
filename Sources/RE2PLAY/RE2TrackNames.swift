@@ -139,6 +139,7 @@ public enum RE2TrackNames {
         public let location: String
         public let mood: String
         public let notes: String
+        var isSpecificLocation: Bool = true
     }
 
     public static func meta(for baseName: String) -> TrackMeta {
@@ -231,7 +232,8 @@ public enum RE2TrackNames {
             return TrackMeta(
                 location: loc,
                 mood: "Survival Horror Atmosphere",
-                notes: "Original Resident Evil 2 sound cue composed by Masami Ueda, Shusaku Uchiyama, and Shun Nishigaki."
+                notes: "Original Resident Evil 2 sound cue composed by Masami Ueda, Shusaku Uchiyama, and Shun Nishigaki.",
+                isSpecificLocation: false
             )
         }
     }

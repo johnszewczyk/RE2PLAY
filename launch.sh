@@ -68,8 +68,8 @@ make_app() {
 <key>CFBundleName</key><string>RE2PLAY</string>
 <key>CFBundleDisplayName</key><string>RE2PLAY</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.4</string>
-<key>CFBundleVersion</key><string>1.0.4</string>
+<key>CFBundleShortVersionString</key><string>1.0.16</string>
+<key>CFBundleVersion</key><string>1.0.16</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
@@ -87,6 +87,12 @@ PLIST
   if ! ditto "$APP_DIR" "$stage/RE2PLAY.app" || ! codesign --verify --strict "$stage/RE2PLAY.app"; then
     rm -rf "$stage"
     return 1
+  fi
+  if [[ "${RE2PLAY_REQUIRE_IDLE:-0}" == "1" ]] &&
+     pgrep -fx "$USER_APP_DIR/Contents/MacOS/RE2PLAY" >/dev/null; then
+    rm -rf "$stage"
+    echo "RE2PLAY started while building; signed candidate retained, installed bundle unchanged" >&2
+    return 2
   fi
   if [[ -e "$USER_APP_DIR" ]]; then mv "$USER_APP_DIR" "$stage/previous.app"; fi
   if ! mv "$stage/RE2PLAY.app" "$USER_APP_DIR"; then
@@ -109,8 +115,8 @@ launch() {
     return
   fi
 
-  # Opening the existing app never stops an active playback session.
   open "$USER_APP_DIR"
+
 }
 
 CMD="${1:-launch}"

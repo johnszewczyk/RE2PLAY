@@ -6,7 +6,7 @@ import Foundation
 /// Features:
 /// - SPU ADPCM loop-point and one-shot handling
 /// - Pitch calculation using center note, fine-tune cents (`shift`),
-///   and a configurable +1.0 semitone default offset (hardware parity unverified)
+///   and a configurable neutral default offset (hardware parity unverified)
 /// - Continuous pitch bend and CC 7 (volume) / CC 10 (pan) control changes
 /// - Natural attack/release envelope decay
 /// - High-performance offline stereo rendering into standard 44.1 kHz PCM
@@ -40,14 +40,38 @@ struct RE2BGMSynthesizer {
         let pan: Int
     }
 
+    /// The experimental model interprets the shift byte in 128ths of a semitone
+    /// and holds each pitch-bend value until the next event on that channel.
+    enum PitchModel { case standard, study }
+
     /// Synthesize the given BGM file into 44.1 kHz stereo 16-bit PCM samples.
     static func synthesize(
         file: BGMFile,
         seqIndex: Int? = nil,
         loopCount: Int = 1,
-        pitchOffset: Double = 1.0,
-        reverb: Bool = true
+        pitchOffset: Double = 0,
+        reverb: Bool = true,
+        pitchModel: PitchModel = .standard
     ) throws -> (samples: [Int16], channels: Int, sampleRate: Int) {
+        let stereo = try renderLayer(file: file, seqIndex: seqIndex, loopCount: loopCount,
+                                     pitchOffset: pitchOffset, pitchModel: pitchModel, levels: nil)
+        return try finish(stereo, reverb: reverb, normalize: true)
+    }
+
+    struct Stereo {
+        var left: [Float]
+        var right: [Float]
+    }
+
+    struct Level: Codable, Hashable {
+        var volume: Int
+        var pan: Int
+    }
+
+    // Mix in floating point before applying the shared effects and peak limit.
+    static func renderLayer(file: BGMFile, seqIndex: Int? = nil, loopCount: Int = 1,
+                            pitchOffset: Double = 0, pitchModel: PitchModel = .study,
+                            levels: [Int: Level]?, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
         try Task.checkCancellation()
         guard let index = file.index, let vab = file.vabs.first else {
             throw SynthesizerError.unindexedContainer
@@ -57,6 +81,7 @@ struct RE2BGMSynthesizer {
         let bytes = [UInt8](bgmData)
 
         // 1. Decode SPU waveforms
+        var blocks = [Int:[UInt8]]()
         var waveforms: [Int: SPUWaveform] = [:]
         var pos = index.vbOffset
         for (i, units) in vab.waveformSizes.enumerated() {
@@ -65,11 +90,12 @@ struct RE2BGMSynthesizer {
             let raw = Array(bytes[pos..<pos + size])
             pos += size
             if raw.isEmpty { continue }
+            if scene != nil { blocks[i] = raw; continue }
             if let wf = try? RE2VABDecoder.decodeSPUWaveform(raw) {
                 waveforms[i] = wf
             }
         }
-        guard !waveforms.isEmpty else {
+        guard !waveforms.isEmpty || !blocks.isEmpty else {
             throw SynthesizerError.missingWaveforms
         }
 
@@ -84,7 +110,7 @@ struct RE2BGMSynthesizer {
             // Pick sequence with the largest event count (primary BGM)
             chosenSequence = file.primarySequence ?? firstSequence
         }
-        guard !chosenSequence.events.isEmpty else {
+        guard chosenSequence.resolution > 0, chosenSequence.tempo > 0, !chosenSequence.events.isEmpty else {
             throw SynthesizerError.emptySequence
         }
 
@@ -118,6 +144,10 @@ struct RE2BGMSynthesizer {
         var bendHistory: [Int: [(tick: Int, val: Int)]] = [:]
         var pending: [Int: (tick: Int, vel: Int, prog: Int, vol: Int, pan: Int)] = [:]
         var notes: [RenderNote] = []
+        // A retail bend updates already keyed voices. A key-on resets
+        // pitch, including when both commands occupy the same tick.
+        var attackBend = [Int:Int]()
+        var attackOrder = [Int:Int]()
 
         func keyFor(channel: Int, note: Int) -> Int { (channel << 8) | note }
 
@@ -133,11 +163,17 @@ struct RE2BGMSynthesizer {
                 }
             case .pitchBend:
                 bendHistory[ev.channel, default: []].append((ev.tick, ev.a))
+                if scene != nil {
+                    for (key, note) in pending where note.tick == ev.tick && key >> 8 == ev.channel {
+                        attackBend[(ev.tick << 12) | key] = ev.a
+                    }
+                }
             case .noteOn:
                 let key = keyFor(channel: ev.channel, note: ev.a)
-                let p = chanProg[ev.channel, default: 0]
+                let p = chanProg[ev.channel, default: levels == nil ? 0 : ev.channel]
                 let v = chanVol[ev.channel, default: 127]
                 let pan = chanPan[ev.channel, default: 64]
+                if scene != nil { attackOrder[(ev.tick << 12) | key] = attackOrder.count }
                 pending[key] = (ev.tick, ev.b, p, v, pan)
             case .noteOff:
                 let key = keyFor(channel: ev.channel, note: ev.a)
@@ -150,14 +186,22 @@ struct RE2BGMSynthesizer {
                 break
             }
         }
-        for (key, (startTick, vel, p, v, pan)) in pending {
+        for (key, (startTick, vel, p, v, pan)) in pending.sorted(by: { $0.key < $1.key }) {
             let note = key & 0xFF
             let ch = (key >> 8) & 0xFF
             notes.append(RenderNote(startTick: startTick, endTick: totalTicks, note: note,
                                     channel: ch, velocity: vel, program: p,
                                     volume: v, pan: pan))
         }
-        notes.sort { $0.startTick < $1.startTick }
+        // Pairing appends in key-off order. Restore simultaneous key-on
+        // order before assigning voices and breaking priority ties.
+        func order(_ n: RenderNote) -> Int {
+            attackOrder[(n.startTick << 12) | keyFor(channel: n.channel, note: n.note)] ?? 0
+        }
+        notes.sort {
+            if scene != nil && $0.startTick == $1.startTick { return order($0) < order($1) }
+            return $0.startTick < $1.startTick
+        }
 
         // Tone dictionary by program ID
         var progTones: [Int: [VABTone]] = [:]
@@ -183,6 +227,10 @@ struct RE2BGMSynthesizer {
         let sampleRate = 44100
         let releaseSec = 0.35
         let totalSec = tickToSec(totalTicks) + releaseSec + 0.5
+        // Bound full-buffer allocations even for corrupt tick counts.
+        guard totalSec.isFinite, totalSec > 0, totalSec <= 600 else {
+            throw CocoaError(.fileReadTooLarge)
+        }
         let totalSamples = max(1, Int(totalSec * Double(sampleRate)))
         var outL = [Float](repeating: 0, count: totalSamples)
         var outR = [Float](repeating: 0, count: totalSamples)
@@ -190,101 +238,158 @@ struct RE2BGMSynthesizer {
         for n in notes {
             try Task.checkCancellation()
             guard let cands = progTones[n.program], !cands.isEmpty else { continue }
-            let tone = cands.first(where: { $0.keyLow <= n.note && n.note <= $0.keyHigh })
-                ?? cands.min(by: { abs($0.centerKey - n.note) < abs($1.centerKey - n.note) })!
+            let level = levels?[n.program]
+            if scene == nil && levels != nil && (level?.volume ?? 0) == 0 { continue }
+            let matching = cands.first(where: { $0.keyLow <= n.note && n.note <= $0.keyHigh })
+            if levels != nil && matching == nil { continue }
+            let liveTones = scene == nil ? [] : cands.filter { $0.keyLow <= n.note && n.note <= $0.keyHigh }
+            let first = matching ?? cands.min(by: { abs($0.centerKey - n.note) < abs($1.centerKey - n.note) })!
 
-            guard let wf = waveforms[tone.sampleIndex], !wf.samples.isEmpty else { continue }
-
-            let ash = (tone.adsr1 >> 10) & 0x1F
-            let rsh = tone.adsr2 & 0x1F
-            let toneAttackSec = max(0.002, min(0.35, 0.003 * pow(1.32, Double(ash))))
-            let toneReleaseSec = max(0.05, min(1.2, 0.04 * pow(1.18, Double(rsh))))
-
-            let startSec = tickToSec(n.startTick)
-            let endSec = tickToSec(n.endTick)
-            let noteDur = max(0.01, endSec - startSec)
-            let totalDur = noteDur + toneReleaseSec
-            let needSamples = max(1, Int(totalDur * Double(sampleRate)))
-            let noteNeedSamples = max(1, Int(noteDur * Double(sampleRate)))
-            let attackSamples = min(noteNeedSamples, Int(toneAttackSec * Double(sampleRate)))
-
-            let bendStart = bendAt(channel: n.channel, tick: n.startTick)
-            let bendEnd = bendAt(channel: n.channel, tick: n.endTick)
-            let fineSemi = Double(tone.shift) / 100.0
-
-            let pcm = wf.samples
-            let pcmCount = pcm.count
-            let isLooping = wf.isLooping
-            let loopStart = wf.loopStart
-            let loopEnd = min(wf.loopEnd, pcmCount)
-            let loopLen = max(1, loopEnd - loopStart)
-
-            var phase = 0.0
-            var noteSig = [Float](repeating: 0, count: needSamples)
-
-            for i in 0..<needSamples {
-                if i & 8191 == 0 { try Task.checkCancellation() }
-                let ratio = min(1.0, Double(i) / Double(noteNeedSamples))
-                let currentBend = Double(bendStart) + (Double(bendEnd) - Double(bendStart)) * ratio
-                let bendSemitones = ((currentBend - 8192.0) / 8192.0) * 2.0
-                let factor = pow(2.0, (Double(n.note - tone.centerKey) + pitchOffset + bendSemitones + fineSemi) / 12.0)
-
-                if isLooping && loopLen > 1 {
-                    let p: Double
-                    if phase < Double(loopStart) {
-                        p = phase
-                    } else {
-                        p = Double(loopStart) + (phase - Double(loopStart)).truncatingRemainder(dividingBy: Double(loopLen))
+            for tone in (scene == nil ? [first] : liveTones) {
+                if let scene, let data = blocks[tone.sampleIndex] {
+                    func frame(_ tick: Int) -> Int {
+                        (Int(ceil(tickToSec(tick)*60 - 1e-9)) + 1) * 735
                     }
-                    let i0 = Int(p)
-                    let i1 = (i0 + 1 < pcmCount) ? (i0 + 1) : loopStart
-                    let frac = Float(p - Double(i0))
-                    let s0 = Float(pcm[i0]) / 32768.0
-                    let s1 = Float(pcm[i1]) / 32768.0
-                    noteSig[i] = s0 * (1.0 - frac) + s1 * frac
-                } else {
-                    let i0 = Int(phase)
-                    if i0 + 1 < pcmCount {
-                        let frac = Float(phase - Double(i0))
+                    let start = frame(n.startTick)
+                    let attackKey = (n.startTick << 12) | keyFor(channel: n.channel, note: n.note)
+                    let pitch = SceneNote.pitchWord(n.note, tone.centerKey, tone.shift,
+                                                     bend: attackBend[attackKey] ?? 8192)
+                    let changes = (bendHistory[n.channel] ?? []).filter {
+                        $0.tick > n.startTick && $0.tick <= n.endTick
+                    }.map { (frame($0.tick)-start, SceneNote.pitchWord(n.note,tone.centerKey,tone.shift,bend:$0.val)) }
+                    let live = try SceneSPU.render(data, tone:tone, pitch:pitch, changes:changes,
+                                                   keyOff:max(735,frame(n.endTick)-start))
+                    scene(SceneNote(start:start, program:n.program, key:n.note, pitch:pitch,
+                                    velocity:n.velocity*n.volume/127, toneVolume:tone.volume,
+                                    tonePan:tone.pan, channelPan:n.pan, samples:live.samples,
+                                    levels:live.levels, priority:tone.priority, reverb:tone.reverb))
+                    continue
+                }
+                guard let wf = waveforms[tone.sampleIndex], !wf.samples.isEmpty else { continue }
+
+                let ash = (tone.adsr1 >> 10) & 0x1F
+                let rsh = tone.adsr2 & 0x1F
+                let toneAttackSec = max(0.002, min(0.35, 0.003 * pow(1.32, Double(ash))))
+                let toneReleaseSec = max(0.05, min(1.2, 0.04 * pow(1.18, Double(rsh))))
+
+                let startSec = tickToSec(n.startTick)
+                let endSec = tickToSec(n.endTick)
+                let noteDur = max(0.01, endSec - startSec)
+                let totalDur = noteDur + toneReleaseSec
+                let needSamples = max(1, Int(totalDur * Double(sampleRate)))
+                let noteNeedSamples = max(1, Int(noteDur * Double(sampleRate)))
+                let attackSamples = min(noteNeedSamples, Int(toneAttackSec * Double(sampleRate)))
+
+                let bendStart = bendAt(channel: n.channel, tick: n.startTick)
+                let bendEnd = bendAt(channel: n.channel, tick: n.endTick)
+                let fineSemi = Double(tone.shift) / (pitchModel == .study ? 128.0 : 100.0)
+                let history = bendHistory[n.channel] ?? []
+                var change = history.startIndex
+                if pitchModel == .study {
+                    while change < history.count && history[change].tick <= n.startTick { change += 1 }
+                }
+                func nextFrame() -> Int {
+                    guard change < history.count, history[change].tick <= n.endTick else { return Int.max }
+                    return Int((tickToSec(history[change].tick) - startSec) * Double(sampleRate))
+                }
+                var nextChange = pitchModel == .study ? nextFrame() : Int.max
+                var currentBend = Double(bendStart)
+
+                let pcm = wf.samples
+                let pcmCount = pcm.count
+                let isLooping = wf.isLooping
+                let loopStart = wf.loopStart
+                let loopEnd = min(wf.loopEnd, pcmCount)
+                let loopLen = max(1, loopEnd - loopStart)
+
+                var phase = 0.0
+                var noteSig = [Float](repeating: 0, count: needSamples)
+
+                for i in 0..<needSamples {
+                    if i & 8191 == 0 { try Task.checkCancellation() }
+                    if pitchModel == .study {
+                        while i >= nextChange {
+                            currentBend = Double(history[change].val)
+                            change += 1
+                            nextChange = nextFrame()
+                        }
+                    } else {
+                        let ratio = min(1.0, Double(i) / Double(noteNeedSamples))
+                        currentBend = Double(bendStart) + (Double(bendEnd) - Double(bendStart)) * ratio
+                    }
+                    let bendSemitones = ((currentBend - 8192.0) / 8192.0) * 2.0
+                    let factor = pow(2.0, (Double(n.note - tone.centerKey) + pitchOffset + bendSemitones + fineSemi) / 12.0)
+
+                    if isLooping && loopLen > 1 {
+                        let p: Double
+                        if phase < Double(loopStart) {
+                            p = phase
+                        } else {
+                            p = Double(loopStart) + (phase - Double(loopStart)).truncatingRemainder(dividingBy: Double(loopLen))
+                        }
+                        let i0 = Int(p)
+                        let i1 = (i0 + 1 < pcmCount) ? (i0 + 1) : loopStart
+                        let frac = Float(p - Double(i0))
                         let s0 = Float(pcm[i0]) / 32768.0
-                        let s1 = Float(pcm[i0 + 1]) / 32768.0
+                        let s1 = Float(pcm[i1]) / 32768.0
                         noteSig[i] = s0 * (1.0 - frac) + s1 * frac
-                    } else if i0 < pcmCount {
-                        noteSig[i] = Float(pcm[i0]) / 32768.0
                     } else {
-                        noteSig[i] = 0.0
+                        let i0 = Int(phase)
+                        if i0 + 1 < pcmCount {
+                            let frac = Float(phase - Double(i0))
+                            let s0 = Float(pcm[i0]) / 32768.0
+                            let s1 = Float(pcm[i0 + 1]) / 32768.0
+                            noteSig[i] = s0 * (1.0 - frac) + s1 * frac
+                        } else if i0 < pcmCount {
+                            noteSig[i] = Float(pcm[i0]) / 32768.0
+                        } else {
+                            noteSig[i] = 0.0
+                        }
                     }
+                    phase += factor
+
+                    // ADSR Envelope
+                    var env: Float = 1.0
+                    if attackSamples > 0 && i < attackSamples {
+                        env = Float(i) / Float(attackSamples)
+                    } else if i >= noteNeedSamples {
+                        let relSpan = needSamples - noteNeedSamples
+                        env = (relSpan > 0) ? (1.0 - Float(i - noteNeedSamples) / Float(relSpan)) : 0.0
+                    }
+                    noteSig[i] *= env
                 }
-                phase += factor
 
-                // ADSR Envelope
-                var env: Float = 1.0
-                if attackSamples > 0 && i < attackSamples {
-                    env = Float(i) / Float(attackSamples)
-                } else if i >= noteNeedSamples {
-                    let relSpan = needSamples - noteNeedSamples
-                    env = (relSpan > 0) ? (1.0 - Float(i - noteNeedSamples) / Float(relSpan)) : 0.0
+                // Volume & Panning
+                var gain = (Float(n.velocity) / 127.0) * (Float(n.volume) / 127.0) * (Float(tone.volume) / 127.0)
+                var panVal = (Float(n.pan) / 64.0) + (Float(tone.pan - 64) / 127.0)
+                if let level, let master = levels?[-1] {
+                    gain *= Float(level.volume * master.volume) / (127 * 127)
+                    panVal += Float(level.pan + master.pan - 128) / 64
                 }
-                noteSig[i] *= env
-            }
+                let clampedPan = max(0.0, min(2.0, panVal))
+                let leftGain = (1.0 - max(0.0, clampedPan - 1.0)) * gain
+                let rightGain = (1.0 - max(0.0, 1.0 - clampedPan)) * gain
 
-            // Volume & Panning
-            let gain = (Float(n.velocity) / 127.0) * (Float(n.volume) / 127.0) * (Float(tone.volume) / 127.0)
-            let panVal = (Float(n.pan) / 64.0) + (Float(tone.pan - 64) / 127.0)
-            let clampedPan = max(0.0, min(2.0, panVal))
-            let leftGain = (1.0 - max(0.0, clampedPan - 1.0)) * gain
-            let rightGain = (1.0 - max(0.0, 1.0 - clampedPan)) * gain
-
-            let startIdx = Int(startSec * Double(sampleRate))
-            let mixCount = min(needSamples, totalSamples - startIdx)
-            if startIdx < totalSamples && mixCount > 0 {
-                for i in 0..<mixCount {
-                    outL[startIdx + i] += noteSig[i] * leftGain
-                    outR[startIdx + i] += noteSig[i] * rightGain
+                let startIdx = Int(startSec * Double(sampleRate))
+                let mixCount = min(needSamples, totalSamples - startIdx)
+                if startIdx < totalSamples && mixCount > 0 {
+                    for i in 0..<mixCount {
+                        outL[startIdx + i] += noteSig[i] * leftGain
+                        outR[startIdx + i] += noteSig[i] * rightGain
+                    }
                 }
             }
         }
 
+        return Stereo(left: outL, right: outR)
+    }
+
+    static func finish(_ stereo: Stereo, reverb: Bool, normalize: Bool) throws
+        -> (samples: [Int16], channels: Int, sampleRate: Int) {
+        var outL = stereo.left
+        var outR = stereo.right
+        let totalSamples = outL.count
+        let sampleRate = 44100
         if reverb {
             try applySPUReverb(left: &outL, right: &outR, wet: 0.18)
         }
@@ -294,7 +399,7 @@ struct RE2BGMSynthesizer {
         for i in 0..<totalSamples {
             peak = max(peak, abs(outL[i]), abs(outR[i]))
         }
-        let normFactor: Float = 0.85 / peak
+        let normFactor: Float = normalize ? 0.85 / peak : min(1, 0.85 / peak)
 
         var interleaved = [Int16]()
         interleaved.reserveCapacity(totalSamples * 2)

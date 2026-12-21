@@ -1,0 +1,16 @@
+room,main,master_and_programs,distinct_states,example
+R100-0B01,MAIN0B,"127/64,0/64,0/64",3,evidence/retail-rpd-forward-route-20261101-v1/resume-frame-00600-ram.bin
+R100-0B01,MAIN0B,"127/64,0/64,40/64",11,evidence/retail-rpd-forward-scan-20261101-v9/resume-frame-00600-ram.bin
+R100-0B01,MAIN0B,"127/64,105/70,70/64",10,evidence/retail-rpd-forward-route-20261101-v1/resume-frame-02400-ram.bin
+R100-0B01,MAIN0B,"127/64,105/85,70/64",17,evidence/retail-rpd-forward-route-20261101-v1/resume-frame-00900-ram.bin
+R100-0B01,MAIN0B,"127/64,119/50,70/64",24,evidence/retail-controlled-input-probe-20261028/frame-12000-ram.bin
+R100-0B01,MAIN0B,"127/64,25/42,50/64",7,evidence/retail-rpd-forward-scan-20261101-v9/resume-frame-04800-ram.bin
+R100-0B01,MAIN0B,"127/64,30/82,50/64",2,evidence/retail-rpd-forward-scan-20261101-v9/resume-frame-00001-ram.bin
+R100-0B01,MAIN0B,"127/64,50/127,60/64",1,evidence/retail-rpd-steering-scan-20261101-v8/resume-frame-02400-ram.bin
+R100-0B01,MAIN0B,"127/64,80/127,70/64",34,evidence/retail-rpd-forward-route-20261101-v5/resume-frame-01800-ram.bin
+R100-0B01,MAIN0B,"127/64,95/32,70/64",2,evidence/retail-rpd-main00-resume-probe-20261101-r4/resume-frame-00900-ram.bin
+R101-41C0,MAIN01,"100/64,105/64,105/64,105/64,110/64,127/64,127/64,127/64,127/64,127/64,127/64",10,evidence/retail-rpd-kendo-clean-cutscene-back-exit-probe-20261101-v25/resume-frame-00001-ram.bin
+R101-41C0,MAIN01,"89/64,105/64,105/64,105/64,110/64,127/64,127/64,127/64,127/64,127/64,127/64",59,evidence/retail-rpd-kendo-back-exit-probe-20261101-v14/resume-frame-00001-ram.bin
+R102-00FF,MAIN00,"127/64,0/64,60/64,50/64",29,evidence/retail-rpd-chain-gate-to-court-route-probe-20261101-v37/resume-frame-00001-ram.bin
+R102-00FF,MAIN00,"127/64,0/64,70/64,50/64",6,evidence/retail-rpd-chain-gate-to-court-route-probe-20261101-v37/resume-frame-01200-ram.bin
+R102-00FF,MAIN00,"127/64,0/64,70/64,60/64",1,evidence/retail-rpd-chain-gate-to-court-route-probe-20261101-v37/resume-frame-01800-ram.bin

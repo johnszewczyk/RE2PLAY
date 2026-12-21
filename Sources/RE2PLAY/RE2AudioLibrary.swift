@@ -1,6 +1,11 @@
 import Foundation
 
 enum RE2AudioLibrary {
+    static func recording(for name: String, in sources: [String: URL]) -> URL? {
+        let key = name.uppercased()
+        return sources[key] ?? sources[key.replacingOccurrences(of: "_", with: "")]
+    }
+
     static func scan(at root: URL) -> (sequences: [SequenceInfo], sapURLs: [String: URL]) {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
         guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys),

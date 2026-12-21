@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 @testable import RE2PLAY
 
 final class RE2PLAYTests: XCTestCase {
@@ -75,7 +76,6 @@ final class RE2PLAYTests: XCTestCase {
         let (samplesWithReverb, channels, sampleRate) = try RE2BGMSynthesizer.synthesize(
             file: bgm,
             loopCount: 1,
-            pitchOffset: 1.0,
             reverb: true
         )
         XCTAssertEqual(channels, 2)
@@ -86,7 +86,6 @@ final class RE2PLAYTests: XCTestCase {
         let (samplesDry, _, _) = try RE2BGMSynthesizer.synthesize(
             file: bgm,
             loopCount: 1,
-            pitchOffset: 1.0,
             reverb: false
         )
         XCTAssertEqual(samplesDry.count, samplesWithReverb.count)
@@ -250,7 +249,12 @@ final class RE2PLAYTests: XCTestCase {
         try FLACExporter.encode(wavURL: tempWAV, destinationURL: tempFLAC, metadata: meta)
         XCTAssertTrue(FileManager.default.fileExists(atPath: tempFLAC.path))
 
-        // Confirm metadata explicitly tags vanilla flat master
-        XCTAssertTrue(meta.comment.contains("Vanilla Master • Flat EQ"))
+        let file = try AVAudioFile(forReading: tempFLAC, commonFormat: .pcmFormatInt16, interleaved: false)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 3))
+        try file.read(into: buffer)
+        XCTAssertEqual(buffer.frameLength, 3)
+        let channels = try XCTUnwrap(buffer.int16ChannelData)
+        let decoded = (0..<Int(buffer.frameLength)).flatMap { [channels[0][$0], channels[1][$0]] }
+        XCTAssertEqual(decoded, vanillaSamples, "Export must not peak-normalize or apply preview EQ")
     }
 }

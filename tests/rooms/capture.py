@@ -1,0 +1,183 @@
+"""Run the opening-room experiments in isolated PCSX-Redux processes on macOS."""
+
+import ctypes
+import hashlib
+import mmap
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+tools = Path(__file__).resolve().parent
+study = Path(os.environ["RE2PLAY_PSX_STUDY"])
+exe = Path(os.environ["RE2PLAY_PCSX"]).resolve()
+bios = Path(os.environ["RE2PLAY_OPENBIOS"]).resolve()
+
+
+def verify(path, digest):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for data in iter(lambda: f.read(1024**2), b""):
+            h.update(data)
+    if h.hexdigest() != digest:
+        raise ValueError(str(path))
+    return path
+
+
+def replay(k, name, branch, frame, limit, buttons, mode="trace"):
+    work = k / (mode + "-" + name if mode != "trace" else name)
+    work.mkdir()
+    diagnostic = name == "fade2"
+    state = (
+        k / "kendo/936.pb"
+        if diagnostic
+        else next((study / "evidence").glob("*-" + branch + "/*%05d-state.pb" % frame))
+    )
+    print(name, state.name, flush=True)
+    (work / "events.lua").write_text(
+        "return {" + ",".join(f"[{n}]={v}" for n, v in buttons.items()) + "}"
+    )
+    args = [
+        exe,
+        "-no-ui",
+        "-interpreter",
+        "-memcard1",
+        work / "1.mcd",
+        "-memcard2",
+        work / "2.mcd",
+        "-run",
+        "-shmdisplay",
+        "-bios",
+        bios,
+        "-iso",
+        next(k.glob("*.cue")),
+        "-dofile",
+        tools / "capture.lua",
+        "-debugger",
+    ]
+    env = dict(
+        os.environ,
+        SDL_AUDIO_DRIVER="dummy",
+        STATE=str(state),
+        LIMIT=str(limit),
+        DEBUG="1",
+        CHECKPOINTS=str(int(name == "kendo")),
+    )
+    env.pop("FLAGS", None)
+    if mode == "mirror":
+        env["CHECKPOINTS"] = "mirror"
+    elif mode == "clean":
+        env.pop("DEBUG")
+        args.remove("-debugger")
+        env.update(
+            CHECKPOINTS="0",
+            SDL_AUDIO_DRIVER="disk",
+            SDL_AUDIO_DISK_OUTPUT_FILE=str(work / "output.raw"),
+        )
+    if diagnostic:
+        env["FLAGS"] = "85"
+    with (work / "log").open("w") as out:
+        proc = subprocess.Popen(args, cwd=work, stdout=out, stderr=out, env=env)
+        try:
+            start = time.monotonic()
+            for i, b in buttons.items():
+                while not (work / f"event{i}").exists():
+                    if proc.poll() is not None or time.monotonic() - start > 180:
+                        raise RuntimeError("Controller handshake failed at " + str(i))
+                    time.sleep(0.003)
+                fd = ctypes.CDLL(None).shm_open(
+                    f"pcsx-redux-display-{proc.pid}".encode(), 2, 0
+                )
+                if fd < 0:
+                    raise RuntimeError("Missing PCSX display")
+                try:
+                    with mmap.mmap(fd, 64) as m:
+                        if m[:4] != b"PXSD":
+                            raise ValueError("Unexpected display layout")
+                        struct.pack_into("<II", m, 48, 1, 65535 - b)
+                finally:
+                    os.close(fd)
+                (work / f"ack{i}").touch()
+            if proc.wait(timeout=180):
+                raise RuntimeError("PCSX failed for " + name)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def capture_audio(k, destination):
+    # The study helper reads field 6 (SPU), field 1 (512 KiB RAM)
+    # in this specific PCSX-Redux save format.
+    sys.path.insert(0, str(study / "tools"))
+    from analyze_re2_retail_audio_checkpoint import decode_spu
+    from spu import cases
+
+    destination.mkdir(mode=0o700)
+    for mode in ["mirror", "clean"]:
+        replay(
+            k,
+            "kendo",
+            "v28",
+            1200,
+            1540,
+            {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0},
+            mode,
+        )
+        replay(k, "city", "v4", 1, 1400, {59: 8, 71: 0, 179: 32784}, mode)
+    for name in ["city", "kendo"]:
+        (destination / name).mkdir()
+        out = destination / "clean" / name
+        out.mkdir(parents=True)
+        import shutil
+
+        shutil.copyfile(k / ("clean-" + name) / "output.raw", out / "output.raw")
+    for name, frame, voice, *_ in cases:
+        state = k / ("mirror-" + name) / f"{frame}.pb"
+        _, ram, _ = decode_spu(state.read_bytes())
+        offset = 2048 + (voice // 2) * 1024
+        (destination / name / f"{frame}-{voice}.s16").write_bytes(
+            ram[offset : offset + 1024]
+        )
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    verify(exe, "0c70bbf29398db4aff4c2c3f7522b98c7b227b1f3a5d8364e7278e860584e6b4")
+    verify(bios, "1fe4ea5e881042db5909ff8e765b0324571eec0d16bff03edfb8f025763c5977")
+    with tempfile.TemporaryDirectory(prefix="re2-scenes-") as tmp:
+        k = Path(tmp)
+        archive = verify(
+            next((study / "source/archives").glob("*Disc 1*.zip")),
+            "ed385ca1d7f4e5e07fc33b0ab6c20ee0cd9aadf4b8e6b3348dbd023975d21ac2",
+        )
+        subprocess.run(
+            ["7zz", "x", archive], cwd=k, check=True, stdout=subprocess.DEVNULL
+        )
+        verify(
+            next(k.glob("*Track 1).bin")),
+            "3eee42c8f920ed3d4cb5ab1a4271e3ae8c32efcbe511115bc7752eb3d00aaf87",
+        )
+        if os.environ.get("RE2PLAY_SPU_DIR"):
+            capture_audio(k, Path(os.environ["RE2PLAY_SPU_DIR"]))
+            sys.exit(0)
+        replay(
+            k,
+            "kendo",
+            "v28",
+            1200,
+            1680,
+            {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0},
+        )
+        replay(k, "fade2", None, None, 235, {})
+        replay(k, "city", "v1", 600, 615, {1: 32784})
+        replay(k, "cityWalk", "v1", 600, 1130, {170: 16})
+        replay(k, "init8", "r8", 600, 340, {})
+        replay(k, "initial4", "v4", 1, 930, {59: 8, 71: 0, 179: 32784})
+        replay(k, "reset2", "r2", 1800, 625, {1: 16})
+        replay(k, "reset4", "r4", 2400, 625, {})
+        subprocess.run([sys.executable, "-B", tools / "trace.py", k], check=True)

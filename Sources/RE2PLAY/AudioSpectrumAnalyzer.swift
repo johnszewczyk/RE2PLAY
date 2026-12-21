@@ -36,7 +36,7 @@ public struct AudioSpectrumAnalyzer {
 
     /// Computes the genuine 32-band frequency spectrum at the given sample frame offset.
     /// Returns 32 normalized magnitude values [0.0 ... 1.0] calibrated against a -50 dBFS to 0 dBFS range.
-    public static func analyze(samples: [Int16], sampleIndex: Int, channels: Int = 2, sampleRate: Int = 44100, eqGains: [Double]? = nil) -> [Float] {
+    public static func analyze(samples: [Int16], sampleIndex: Int, channels: Int = 2, sampleRate: Int = 44100) -> [Float] {
         guard !samples.isEmpty else { return [Float](repeating: 0, count: numBands) }
 
         var real = [Float](repeating: 0, count: fftSize)
@@ -76,9 +76,6 @@ public struct AudioSpectrumAnalyzer {
         var bands = [Float](repeating: 0, count: numBands)
         // Coherent gain normalization for Hann window: N / 4 = 256.0
         let normFactor: Float = 256.0
-        let minFreq = 30.0
-        let maxFreq = min(20000.0, Double(sampleRate) * 0.49)
-
         for (i, range) in activeRanges.enumerated() {
             var peakMag: Float = 0
             for k in range.start...range.end {
@@ -89,15 +86,7 @@ public struct AudioSpectrumAnalyzer {
             }
             // Calibrate to -50 dBFS to 0 dBFS dynamic range
             let db = 20.0 * log10(max(1e-4, peakMag))
-            var norm = max(0.0, min(1.0, (db + 50.0) / 50.0))
-
-            if let gains = eqGains, !gains.isEmpty {
-                let centerFreq = minFreq * pow(maxFreq / minFreq, (Double(i) + 0.5) / Double(numBands))
-                let eqScale = Float(RE2Equalizer.gainMultiplier(atFrequency: centerFreq, gains: gains))
-                norm = max(0.0, min(1.0, norm * eqScale))
-            }
-
-            bands[i] = norm
+            bands[i] = max(0.0, min(1.0, (db + 50.0) / 50.0))
         }
 
         return bands
