@@ -1,0 +1,39 @@
+-- Optional SLUS_007.48 Kendo study. Callback PCs are specific to this disc.
+-- Leave the game-side volume tables, KON/KOFF, timing and allocator intact.
+return function(bp, frame, h, f)
+ local mode = os.getenv('KENDO_PASS')
+ local function hook(pc,cb)
+  table.insert(bp,PCSX.addBreakpoint(0x80000000+pc,'Exec',4,'kendo',function()
+   cb(PCSX.getRegisters().GPR.n,frame(),tonumber(PCSX.getCPUCycles()))
+   return true
+  end))
+ end
+ local function volume(r,n)
+  local v=math.floor(bit.band(r.v1,511)/16)
+  local base=0xcbcd0+v*54
+  local seq,bank=h(base+16),h(base+24)
+  local keep=(seq==1 and bank==5 and n>=475) or (mode=='prior' and seq==0 and bank==5)
+  -- Both stores discard v0 before its next use.
+  if mode=='null' or not keep then r.v0=0 end
+ end
+ hook(0x7f634,volume)
+ hook(0x7f714,volume)
+ -- CD samples can still reach SDL. The null run identifies these intervals.
+ hook(0x7d1e0,function(r) r.v1=bit.band(r.v1,65534) end)
+ if mode=='dry' then
+  local mask
+  hook(0x81cc0,function(r) mask=r.t0; r.t0=0 end)
+  hook(0x81cd0,function(r) r.t0=mask end)
+ end
+ if mode=='mask' then
+  hook(0x7966c,function(r,n,c)
+   f:write(string.format("F %d %d %d\n",n,c,tonumber(r.a2)+65536*tonumber(r.a3)))
+  end)
+ end
+ hook(0x7f4e4,function(r,n,c)
+  f:write(string.format("P %d %d %d %d\n",n,c,tonumber(r.s3),tonumber(r.a0)))
+ end)
+ hook(0x79598,function(r,n,c)
+  f:write(string.format("T %d %d %d\n",n,c,tonumber(r.a2)+65536*tonumber(r.a3)))
+ end)
+end

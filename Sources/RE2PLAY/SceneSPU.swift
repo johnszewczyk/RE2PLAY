@@ -64,34 +64,18 @@ enum SceneSPU {
 
   // Decode in source order so a repeated block inherits the predictor
   // history at the loop end. Clamp only on entry to the interpolation ring.
-  static func render(
-    _ data: [UInt8], tone: VABTone, pitch: Int, changes: [(Int, Int)],
-    keyOff: Int
-  ) throws -> (samples: [Float], levels: [UInt16]) {
-    var env = SceneEnvelope(tone.adsr1, tone.adsr2)
+  struct Decoder {
     var block = 0
     var loop = 0
     var nibble = 0
     var recent = 0
     var older = 0
     var taps = SIMD4<Int>(repeating: 0)
-    var step = pitch
     var phase = 3 << 12
-    var change = 0
-    // Service on the next odd mixer cycle followed by four silent samples.
-    var output = Array(repeating: Float.zero, count: 5)
-    var levels = [UInt16]()
-    let limit = keyOff + 4 * 44100
-    output.reserveCapacity(keyOff + 4096)
-    while output.count < limit && env.stage != .done {
-      let i = output.count
-      if i & 8191 == 0 { try Task.checkCancellation() }
-      while change < changes.count && changes[change].0 <= i {
-        step = changes[change].1
-        change += 1
-      }
+
+    mutating func next(_ data: [UInt8], step: Int) -> Int? {
       while phase >= 4096 {
-        if block + 16 > data.count { return (output, levels) }
+        if block + 16 > data.count { return nil }
         let header = Int(data[block])
         let flags = data[block + 1]
         if flags & 4 != 0 { loop = block }
@@ -111,12 +95,70 @@ enum SceneSPU {
         }
       }
       let sample = interpolate(taps, phase: phase >> 4)
+      phase += max(1, step)
+      return sample
+    }
+  }
+
+  // Two sustained instruments have no key-off at the sequence repeat.
+  // Rewind only the automation cursor, preserving ADPCM, pitch phase and ENVX.
+  struct Sustain {
+    var decoder: Decoder
+    var envelope: SceneEnvelope
+    let data: [UInt8]
+    let changes: [(Int, Int)]
+    let period: Int
+    var step: Int
+    var position = 0, index = 0
+
+    mutating func next() -> Int? {
+      while index < changes.count && changes[index].0 <= position {
+        step = changes[index].1
+        index += 1
+      }
+      guard let sample = decoder.next(data, step: step) else { return nil }
+      position += 1
+      if position == period {
+        position = 0
+        index = 0
+      }
+      return Int(Int16(clamping: (sample * envelope.step(released: false)) >> 15))
+    }
+  }
+
+  static func render(
+    _ data: [UInt8], tone: VABTone, pitch: Int, changes: [(Int, Int)],
+    keyOff: Int, sustainLoop: Range<Int>? = nil
+  ) throws -> (samples: [Float], levels: [UInt16], sustain: Sustain?) {
+    var env = SceneEnvelope(tone.adsr1, tone.adsr2)
+    var decoder = Decoder()
+    var step = pitch
+    var change = 0
+    // Service on the next odd mixer cycle followed by four silent samples.
+    var output = Array(repeating: Float.zero, count: 5)
+    var levels = [UInt16]()
+    let limit = sustainLoop?.upperBound ?? (keyOff + 4 * 44100)
+    output.reserveCapacity(keyOff + 4096)
+    while output.count < limit && env.stage != .done {
+      let i = output.count
+      if i & 8191 == 0 { try Task.checkCancellation() }
+      while change < changes.count && changes[change].0 <= i {
+        step = changes[change].1
+        change += 1
+      }
+      guard let sample = decoder.next(data, step: step) else { break }
       let level = env.step(released: i >= keyOff)
       if i == 5 || i % 735 == 0 { levels.append(UInt16(level)) }
       output.append(Float(Int16(clamping: (sample * level) >> 15)) / 32768)
-      phase += max(1, step)
     }
-    return (output, levels)
+    var sustain: Sustain?
+    if let loop = sustainLoop, output.count == loop.upperBound {
+      let automation = changes.filter { loop.contains($0.0) }.map { ($0.0 - loop.lowerBound, $0.1) }
+      sustain = Sustain(
+        decoder: decoder, envelope: env, data: data, changes: automation, period: loop.count,
+        step: step)
+    }
+    return (output, levels, sustain)
   }
 
   static func interpolate(_ taps: SIMD4<Int>, phase p: Int) -> Int {

@@ -14,6 +14,8 @@ local limit=tonumber(os.getenv('LIMIT'))
 local events=assert(loadfile('events.lua'))()
 local listener
 local bp={}
+local snapshots={}
+for tick in string.gmatch(os.getenv('KENDO_SNAPSHOTS') or '', '%d+') do snapshots[tonumber(tick)]=true end
 listener=PCSX.Events.createEventListener('GPU::Vsync',function()
  n=n+1
  if n<0 then return end
@@ -22,7 +24,9 @@ listener=PCSX.Events.createEventListener('GPU::Vsync',function()
   local slice=Support.File.createEmptySlice();slice:resize(#bytes);ffi.copy(slice.mutable,bytes,#bytes)
   PCSX.loadSaveState(slice)
   ram=PCSX.getMemPtr()
-  if os.getenv('DEBUG')=='1' then
+  if os.getenv('KENDO_PASS') then
+   dofile(os.getenv('KENDO_SCRIPT'))(bp,function() return n end,h,f)
+  elseif os.getenv('DEBUG')=='1' then
    local function write(addr)
     local regs=PCSX.getRegisters()
     local pc=tonumber(regs.pc)
@@ -54,6 +58,11 @@ listener=PCSX.Events.createEventListener('GPU::Vsync',function()
  if events[n] then
   save('event'..n,tostring(events[n]))
   repeat local ack=io.open('ack'..n,'r'); if ack then ack:close();break end until false
+ end
+ if os.getenv('KENDO_PASS') then
+  if snapshots[n] then save(n..'.pb',tostring(PCSX.createSaveState())) end
+  if n>=limit then listener:remove();f:close();PCSX.quit(0) end
+  return
  end
  local vh=w(0xd75b4)%0x200000
  if vh>0x1fff00 then vh=0 end

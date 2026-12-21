@@ -4,12 +4,13 @@ import ctypes
 import hashlib
 import mmap
 import os
-from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 tools = Path(__file__).resolve().parent
 study = Path(os.environ["RE2PLAY_PSX_STUDY"])
@@ -34,7 +35,7 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace"):
     state = (
         k / "kendo/936.pb"
         if diagnostic
-        else next((study / "evidence").glob("*-" + branch + "/*%05d-state.pb" % frame))
+        else next((study / "evidence").glob(f"*-{branch}/*{frame:05d}-state.pb"))
     )
     print(name, state.name, flush=True)
     (work / "events.lua").write_text(
@@ -67,7 +68,22 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace"):
         CHECKPOINTS=str(int(name == "kendo")),
     )
     env.pop("FLAGS", None)
-    if mode == "mirror":
+    env.pop("KENDO_PASS", None)
+    env.pop("KENDO_SNAPSHOTS", None)
+    if mode == "kendo":
+        from kendo import rows
+
+        env.update(
+            KENDO_PASS=name,
+            KENDO_SCRIPT=str(tools / "kendo.lua"),
+            SDL_AUDIO_DRIVER="disk",
+            SDL_AUDIO_DISK_OUTPUT_FILE=str(work / "output.raw"),
+        )
+        if name == "mask":
+            env["KENDO_SNAPSHOTS"] = ",".join(
+                str(n) for n in sorted({r[9] + 1 for r in rows})
+            )
+    elif mode == "mirror":
         env["CHECKPOINTS"] = "mirror"
     elif mode == "clean":
         env.pop("DEBUG")
@@ -109,6 +125,30 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace"):
                 proc.wait()
 
 
+def capture_kendo(k, destination):
+    from isolation import interrupted, load
+    from kendo import extract
+
+    destination.mkdir(mode=0o700)
+    buttons = {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0}
+    for name in ("wet", "null", "dry", "prior", "mask"):
+        work = k / ("kendo-" + name)
+        for attempt in range(3):
+            replay(
+                k, name, "v28", 1200, 700 if name == "prior" else 1530, buttons, "kendo"
+            )
+            if name == "mask" or not interrupted(load(work / "output.raw")):
+                break
+            work.rename(k / f"interrupted-{name}-{attempt}")
+        else:
+            raise RuntimeError(f"Repeated SDL underruns in {name}")
+        if name == "mask":
+            (destination / "KendoClock.swift").write_text(extract(work))
+        else:
+            shutil.copyfile(work / "output.raw", destination / (name + ".raw"))
+        shutil.copyfile(work / "frames", destination / (name + ".log"))
+
+
 def capture_audio(k, destination):
     # The study helper reads field 6 (SPU), field 1 (512 KiB RAM)
     # in this specific PCSX-Redux save format.
@@ -132,7 +172,6 @@ def capture_audio(k, destination):
         (destination / name).mkdir()
         out = destination / "clean" / name
         out.mkdir(parents=True)
-        import shutil
 
         shutil.copyfile(k / ("clean-" + name) / "output.raw", out / "output.raw")
     for name, frame, voice, *_ in cases:
@@ -162,6 +201,9 @@ if __name__ == "__main__":
             next(k.glob("*Track 1).bin")),
             "3eee42c8f920ed3d4cb5ab1a4271e3ae8c32efcbe511115bc7752eb3d00aaf87",
         )
+        if os.environ.get("RE2PLAY_KENDO_DIR"):
+            capture_kendo(k, Path(os.environ["RE2PLAY_KENDO_DIR"]))
+            sys.exit(0)
         if os.environ.get("RE2PLAY_SPU_DIR"):
             capture_audio(k, Path(os.environ["RE2PLAY_SPU_DIR"]))
             sys.exit(0)

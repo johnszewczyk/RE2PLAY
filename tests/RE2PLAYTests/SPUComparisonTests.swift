@@ -25,24 +25,35 @@ final class SPUComparisonTests: XCTestCase {
       } else {
         bus.select(.init(slot: slot))
       }
-      var samples = [Float]()
-      var l = [Float](repeating: 0, count: 735)
-      var rch = l
-      for _ in 0..<frames {
-        bus.fill(735, &l, &rch)
-        for i in l.indices {
-          samples.append(l[i])
-          samples.append(rch[i])
+      func dump(_ bus: SceneBus, _ name: String) throws {
+        var samples = [Float]()
+        var l = [Float](repeating: 0, count: 735)
+        var rch = l
+        for _ in 0..<frames {
+          bus.fill(735, &l, &rch)
+          for i in l.indices {
+            samples.append(l[i])
+            samples.append(rch[i])
+          }
+        }
+        try samples.withUnsafeBytes {
+          try Data($0).write(to: dir.appendingPathComponent(name + ".raw"))
         }
       }
-      try samples.withUnsafeBytes {
-        try Data($0).write(to: dir.appendingPathComponent(route + ".raw"))
+      try dump(bus, route)
+      if r == 1 {
+        let clip = set.clips[slot]
+        var notes = clip.notes
+        for i in notes.indices { notes[i].reverb = false }
+        let dry = SceneBus([.init(notes: notes, gains: clip.gains, plan: clip.plan, group: 3)])
+        dry.select(.init(slot: 0))
+        try dump(dry, "dry")
       }
       for (label, clip) in [(route, set.clips[slot]), ("overlay", set.clips[set.intro])] {
         if label == "overlay" && r == 1 { continue }
         var rows = ""
         for (index, n) in clip.notes.enumerated() {
-          rows += "\(n.start / 735) \(n.program) \(n.key) \(n.pitch) \(n.samples.count)\n"
+          rows += "\((n.start + 367) / 735) \(n.program) \(n.key) \(n.pitch) \(n.samples.count)\n"
           if [37, 36, 60, 62, 64, 77].contains(n.key) {
             try n.samples.withUnsafeBytes {
               try Data($0).write(to: dir.appendingPathComponent("\(label)-\(index).raw"))

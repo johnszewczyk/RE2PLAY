@@ -41,9 +41,13 @@ final class SceneTests: XCTestCase {
     }
     XCTAssertEqual(actual.count, rows.count)
     for (r, attack) in zip(rows, actual) {
-      let expected = [(r[9] - 475) * 735, r[1], r[2], r[12], r[13], r[14]]
+      let expected = [KendoClock.attack(r[9] - 475), r[1], r[2], r[12], r[13], r[14]]
       XCTAssertEqual(attack, expected, "Key-on order or registers at tick \(r[0])")
     }
+    XCTAssertEqual(clip.plan.loop, 180049..<709171)
+    XCTAssertEqual(clip.notes.filter { !$0.reverb }.map(\.key), [48, 48, 48, 36, 64, 55, 50])
+    XCTAssertEqual(clip.notes.filter { $0.sustain != nil }.map(\.key), [77, 76])
+    XCTAssertEqual(clip.notes[4].start, 12 * 735 - 3)
     let held = try XCTUnwrap(clip.notes.firstIndex(where: { $0.key == 77 && $0.program == 5 }))
     let fade = try String(
       contentsOf: url.deletingLastPathComponent().appendingPathComponent("kendo-fade.csv")

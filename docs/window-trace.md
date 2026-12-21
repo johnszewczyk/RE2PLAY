@@ -96,7 +96,7 @@ emulator executable did not launch here. Frame numbers are relative
 to the restored state. A call logged during frame N can first appear
 in the sampled RAM at N+1. The player uses 735 samples per nominal
 60 Hz update at 44.1 kHz. UI positions are sparse illustrative points.
-Audio transitions are scheduled on the audio thread.
+Audio transitions are scheduled on the audio thread. [Kendo’s sub-frame timing](kendo-isolation.md) corrects the nominal sample offsets for individual attacks, releases and bends.
 
 For the later voice, allocation and reverb work see the [SPU comparison](spu.md).
 The register checks here cover the sequence commands. Game effects and XA

@@ -71,7 +71,7 @@ struct RE2BGMSynthesizer {
     // Mix in floating point before applying the shared effects and peak limit.
     static func renderLayer(file: BGMFile, seqIndex: Int? = nil, loopCount: Int = 1,
                             pitchOffset: Double = 0, pitchModel: PitchModel = .study,
-                            levels: [Int: Level]?, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
+                            levels: [Int: Level]?, kendo: Bool = false, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
         try Task.checkCancellation()
         guard let index = file.index, let vab = file.vabs.first else {
             throw SynthesizerError.unindexedContainer
@@ -248,21 +248,36 @@ struct RE2BGMSynthesizer {
             for tone in (scene == nil ? [first] : liveTones) {
                 if let scene, let data = blocks[tone.sampleIndex] {
                     func frame(_ tick: Int) -> Int {
-                        (Int(ceil(tickToSec(tick)*60 - 1e-9)) + 1) * 735
+                        Int(ceil(tickToSec(tick) * 60 - 1e-9)) + 1
                     }
-                    let start = frame(n.startTick)
+                    func word(_ bend: Int) -> Int {
+                        SceneNote.pitchWord(n.note, tone.centerKey, tone.shift, bend: bend,
+                                            down: tone.bendDown, up: tone.bendUp)
+                    }
+                    let onset = frame(n.startTick)
+                    let start = kendo ? KendoClock.attack(onset) : onset * 735
                     let attackKey = (n.startTick << 12) | keyFor(channel: n.channel, note: n.note)
-                    let pitch = SceneNote.pitchWord(n.note, tone.centerKey, tone.shift,
-                                                     bend: attackBend[attackKey] ?? 8192)
-                    let changes = (bendHistory[n.channel] ?? []).filter {
-                        $0.tick > n.startTick && $0.tick <= n.endTick
-                    }.map { (frame($0.tick)-start, SceneNote.pitchWord(n.note,tone.centerKey,tone.shift,bend:$0.val)) }
-                    let live = try SceneSPU.render(data, tone:tone, pitch:pitch, changes:changes,
-                                                   keyOff:max(735,frame(n.endTick)-start))
-                    scene(SceneNote(start:start, program:n.program, key:n.note, pitch:pitch,
-                                    velocity:n.velocity*n.volume/127, toneVolume:tone.volume,
-                                    tonePan:tone.pan, channelPan:n.pan, samples:live.samples,
-                                    levels:live.levels, priority:tone.priority, reverb:tone.reverb))
+                    let pitch = word(attackBend[attackKey] ?? 8192)
+                    let end = frame(n.endTick)
+                    let off = end * 735 + (kendo ? KendoClock.releases[end] ?? 0 : 0)
+                    let held = kendo && onset == 5 && (n.note == 76 || n.note == 77)
+                    let loop = held ? (KendoClock.loop.lowerBound - start)..<(KendoClock.loop.upperBound - start) : nil
+                    // A held or releasing voice can receive bends beyond its SEQ note-off.
+                    var changes = [(Int, Int)]()
+                    for event in bendHistory[n.channel] ?? [] where event.tick > n.startTick {
+                        let time = frame(event.tick)
+                        let correction = kendo ? KendoClock.pitch[time * 100 + n.note] : nil
+                        if event.tick <= n.endTick || correction != nil {
+                            changes.append((time * 735 + (correction ?? 0) - start, word(event.val)))
+                        }
+                    }
+                    let live = try SceneSPU.render(data, tone: tone, pitch: pitch, changes: changes,
+                                                  keyOff: max(kendo ? 1 : 735, off - start), sustainLoop: loop)
+                    let send = tone.reverb && !(kendo && KendoClock.dry.contains(onset * 100 + n.note))
+                    scene(SceneNote(start: start, program: n.program, key: n.note, pitch: pitch,
+                                    velocity: n.velocity * n.volume / 127, toneVolume: tone.volume,
+                                    tonePan: tone.pan, channelPan: n.pan, samples: live.samples,
+                                    levels: live.levels, priority: tone.priority, reverb: send, sustain: live.sustain))
                     continue
                 }
                 guard let wf = waveforms[tone.sampleIndex], !wf.samples.isEmpty else { continue }

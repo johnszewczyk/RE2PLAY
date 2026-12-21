@@ -3,6 +3,13 @@ import XCTest
 @testable import RE2PLAY
 
 final class SPUTests: XCTestCase {
+  func testBendFractionBeforeToneTuning() {
+    XCTAssertEqual(SceneNote.pitchWord(76, 72, 0, bend: 7680), 5105)
+    XCTAssertEqual(SceneNote.pitchWord(66, 67, 105, bend: 7808), 4022)
+    XCTAssertEqual(SceneNote.pitchWord(76, 72, 0, bend: 8192), 5160)
+    XCTAssertEqual(SceneNote.pitchWord(76, 72, 0, bend: 127 << 7, up: 1), 5467)
+  }
+
   func testEnvelope() {
     var e = SceneEnvelope(0x80ff, 0x5fcd)
     XCTAssertEqual(

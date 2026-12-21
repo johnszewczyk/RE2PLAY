@@ -121,6 +121,7 @@ struct VABTone {
     let reverb: Bool
     let centerKey: Int
     let shift: Int
+    let bendDown, bendUp: Int
     let keyLow: Int
     let keyHigh: Int
     let adsr1: Int
@@ -543,7 +544,7 @@ enum BGMParser {
                     let pan = Int(bytes[base+3])
                     tones.append(VABTone(priority: Int(bytes[base]), reverb: bytes[base+1] & 4 != 0,
                                          centerKey: center,
-                                         shift: shift,
+                                         shift: shift, bendDown: Int(bytes[base+12]), bendUp: Int(bytes[base+13]),
                                          keyLow: keyLow,
                                          keyHigh: keyHigh,
                                          adsr1: adsr1,

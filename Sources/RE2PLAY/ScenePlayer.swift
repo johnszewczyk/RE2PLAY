@@ -29,13 +29,16 @@ struct SceneSet {
       } else {
         let file = try layer.file()
         var events = [SceneNote]()
-        let dry = try RE2BGMSynthesizer.renderLayer(file: file, levels: levels) {
+        let dry = try RE2BGMSynthesizer.renderLayer(file: file, levels: levels, kendo: group == 3) {
           events.append($0)
         }
         let seq = file.primarySequence
-        let loop = RE2LoopPlan.markedRange(
-          start: seq?.loopStartSeconds, end: seq?.loopEndSeconds,
-          rate: 44100, frames: dry.left.count)
+        let loop =
+          group == 3
+          ? KendoClock.loop
+          : RE2LoopPlan.markedRange(
+            start: seq?.loopStartSeconds, end: seq?.loopEndSeconds,
+            rate: 44100, frames: dry.left.count)
         notes = events
         plan = RE2LoopPlan(frames: dry.left.count, start: 0, loop: loop)
       }
@@ -129,6 +132,7 @@ final class SceneBus {
     var note = 0
     var age = 0
     var serial = 0
+    var sustain: SceneSPU.Sustain?
   }
   private let requested = OSAllocatedUnfairLock(initialState: Target())
   private var current = Target()
@@ -202,7 +206,9 @@ final class SceneBus {
       let held = clips[v.slot].notes[v.note]
       guard held.priority <= incoming.priority else { continue }
       let tick = v.age / 735
-      let level = held.levels.indices.contains(tick) ? Int(held.levels[tick]) : 0
+      let level =
+        v.sustain?.envelope.level
+        ?? (held.levels.indices.contains(tick) ? Int(held.levels[tick]) : 0)
       let rank = (held.priority, level, v.serial)
       if rank < best {
         best = rank
@@ -261,12 +267,23 @@ final class SceneBus {
         let fade = tracks[clip.group].fadeFrame
         let gains =
           fade < 0 ? clip.gains[v.note] : clip.fade[fade / 735 * clip.notes.count + v.note]
-        let sample = Int(note.samples[v.age] * 32768)
+        let sample: Int
+        if v.age < note.samples.count {
+          sample = Int(note.samples[v.age] * 32768)
+          voices[i].age += 1
+          if voices[i].age == note.samples.count {
+            voices[i].sustain = note.sustain
+            if note.sustain == nil { voices[i].slot = -1 }
+          }
+        } else if let next = voices[i].sustain?.next() {
+          sample = next
+        } else {
+          voices[i].slot = -1
+          continue
+        }
         let voice = SIMD2(sample * gains.x / 16384, sample * gains.y / 16384)
         mix &+= voice
         if note.reverb && clip.group != 2 { send &+= voice }
-        voices[i].age += 1
-        if voices[i].age >= note.samples.count { voices[i].slot = -1 }
       }
       if tracks[3].fadeFrame >= 0 { tracks[3].fadeFrame += 1 }
       mix &+= effect.process(send)
