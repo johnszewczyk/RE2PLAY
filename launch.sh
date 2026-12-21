@@ -68,8 +68,8 @@ make_app() {
 <key>CFBundleName</key><string>RE2PLAY</string>
 <key>CFBundleDisplayName</key><string>RE2PLAY</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0.18</string>
-<key>CFBundleVersion</key><string>1.0.18</string>
+<key>CFBundleShortVersionString</key><string>1.0.19</string>
+<key>CFBundleVersion</key><string>1.0.19</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSApplicationCategoryType</key><string>public.app-category.music</string>

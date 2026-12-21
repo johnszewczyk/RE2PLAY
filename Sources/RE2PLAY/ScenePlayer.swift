@@ -73,6 +73,7 @@ struct SceneSet {
   var clips = [Clip]()
   var cues = [[Cue]]()
   var intro = -1
+  var driverEvents = [KendoDriver.Attack]()
 
   init(_ rooms: [RoomMix]) throws {
     let maps = try JSONDecoder().decode([Map].self, from: Data(SceneEvidence.json.utf8))
@@ -117,6 +118,11 @@ struct SceneSet {
         clips.append(try Clip(mix.focus, group: 4, sharing: nil))
       }
     }
+    if let path = ProcessInfo.processInfo.environment["RE2PLAY_KENDO_TRACE"],
+      let clip = clips.first(where: { $0.group == 3 })
+    {
+      driverEvents = try KendoDriver.read(String(contentsOfFile: path, encoding: .utf8), notes: clip.notes)
+    }
   }
 }
 
@@ -135,12 +141,15 @@ final class SceneBus {
     var frame = 0
     var next = 0
     var fadeFrame = -1
+    var ordinal = 0
+    var pending: KendoDriver.Attack?
   }
   private struct Voice {
     var slot = -1
     var note = 0
     var age = 0
     var serial = 0
+    var wet = false
     var sustain: SceneSPU.Sustain?
   }
   private let requested = OSAllocatedUnfairLock(initialState: Target())
@@ -153,7 +162,15 @@ final class SceneBus {
   private var serial = 0
   let effect = SceneReverb()
 
-  init(_ clips: [SceneSet.Clip]) { self.clips = clips }
+  private let observed: [KendoDriver.Attack]
+  private let extrapolate: Bool
+
+  init(_ clips: [SceneSet.Clip], observed: [KendoDriver.Attack] = [], extrapolate: Bool = true) {
+    self.clips = clips
+    self.observed = observed
+    self.extrapolate = extrapolate
+    _ = KendoDriver.template.count
+  }
   func select(_ target: Target) {
     requested.withLock { $0 = target }
   }
@@ -199,7 +216,7 @@ final class SceneBus {
     }
   }
 
-  private func trigger(_ slot: Int, _ index: Int) {
+  private func trigger(_ slot: Int, _ index: Int, wet: Bool? = nil) {
     let incoming = clips[slot].notes[index]
     guard !incoming.samples.isEmpty else { return }
     // SLUS_007.48 80081774. Within one priority, prefer the quietest
@@ -226,7 +243,7 @@ final class SceneBus {
     }
     guard let candidate else { return }
     serial &+= 1
-    voices[candidate] = Voice(slot: slot, note: index, serial: serial)
+    voices[candidate] = Voice(slot: slot, note: index, serial: serial, wet: wet ?? incoming.reverb)
   }
 
   func fill(
@@ -263,6 +280,22 @@ final class SceneBus {
       for g in tracks.indices where tracks[g].slot >= 0 {
         let slot = tracks[g].slot
         let clip = clips[slot]
+        if g == 3, extrapolate, clip.plan.loop == KendoRepeats.loop,
+          tracks[g].frame >= KendoRepeats.loop.upperBound
+        {
+          if tracks[g].pending == nil {
+            tracks[g].pending = observed.first ?? KendoDriver.predict(0)
+          }
+          while let attack = tracks[g].pending, attack.sample <= tracks[g].frame {
+            let ordinal = tracks[g].ordinal
+            trigger(slot, KendoDriver.firstNote + ordinal % KendoDriver.bodyNotes, wet: attack.wet)
+            let next = ordinal + 1
+            tracks[g].ordinal = next
+            tracks[g].pending = next < observed.count ? observed[next] : KendoDriver.predict(next)
+          }
+          tracks[g].frame += 1
+          continue
+        }
         if let loop = clip.plan.loop, tracks[g].frame == loop.upperBound {
           tracks[g].frame = loop.lowerBound
           tracks[g].next = 0
@@ -295,6 +328,9 @@ final class SceneBus {
           voices[i].age += 1
           if voices[i].age == note.samples.count {
             voices[i].sustain = note.sustain
+            if extrapolate && clip.group == 3 && clip.plan.loop == KendoRepeats.loop {
+              voices[i].sustain?.cycleRemainder = 328
+            }
             if note.sustain == nil { voices[i].slot = -1 }
           }
         } else if let next = voices[i].sustain?.next() {
@@ -305,7 +341,7 @@ final class SceneBus {
         }
         let voice = SIMD2(sample * gains.x / 16384, sample * gains.y / 16384)
         mix &+= voice
-        if note.reverb && clip.group != 2 { send &+= voice }
+        if v.wet && clip.group != 2 { send &+= voice }
       }
       if tracks[3].fadeFrame >= 0 { tracks[3].fadeFrame += 1 }
       mix &+= effect.process(send)
@@ -326,7 +362,7 @@ final class ScenePlayer {
   }
   init(_ set: SceneSet) {
     self.set = set
-    let bus = SceneBus(set.clips)
+    let bus = SceneBus(set.clips, observed: set.driverEvents)
     self.bus = bus
     let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
     let source = AVAudioSourceNode(format: format) { _, _, count, output in

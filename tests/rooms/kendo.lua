@@ -9,6 +9,11 @@ return function(bp, frame, h, f)
   end))
  end
  local shop=os.getenv("SHOP_LOG")
+ if shop=="driver-audio" then shop="audio" end
+ if shop=="driver-control" or shop=="driver-assist" then
+  hook(0x5b6f0,function(r,n) f:write(string.format("C %d %x %x\n",n,r.ra,r.a0)) end)
+  hook(0x81cc0,function(r,n,c) f:write(string.format("R %d %d %d\n",n,c,bit.band(r.t0,0xffffff))) end)
+ end
  local function volume(r,n,c)
   if shop=="clock" and n==476 then f:write(string.format("M %d %d %d\n",n,c,tonumber(r.v1))) end
   local v=math.floor(bit.band(r.v1,511)/16)

@@ -68,6 +68,7 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace", shop=None):
         CHECKPOINTS=str(int(name == "kendo")),
     )
     env.pop("FLAGS", None)
+    env.pop("SHOP_LOG", None)
     env.pop("KENDO_PASS", None)
     env.pop("KENDO_SNAPSHOTS", None)
     if mode == "kendo":
@@ -81,7 +82,11 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace", shop=None):
         )
         if shop:
             env["SHOP_LOG"] = shop
-            if shop == "audio":
+            if shop == "driver-assist":
+                from driver import snapshots
+
+                env["KENDO_SNAPSHOTS"] = ",".join(map(str, snapshots()))
+            if shop in ("audio", "driver-audio"):
                 env["SDL_AUDIO_DEVICE_SAMPLE_FRAMES"] = "1024"
         if name == "mask" and shop:
             frames = {1, 58, 271, 325, 378, 475, 477}
@@ -127,7 +132,7 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace", shop=None):
                 finally:
                     os.close(fd)
                 (work / f"ack{i}").touch()
-            if proc.wait(timeout=180):
+            if proc.wait(timeout=max(180, limit // 10)):
                 raise RuntimeError("PCSX failed for " + name)
         finally:
             if proc.poll() is None:
@@ -238,6 +243,11 @@ if __name__ == "__main__":
             next(k.glob("*Track 1).bin")),
             "3eee42c8f920ed3d4cb5ab1a4271e3ae8c32efcbe511115bc7752eb3d00aaf87",
         )
+        if os.environ.get("RE2PLAY_DRIVER_DIR"):
+            from driver import capture
+
+            capture(k, Path(os.environ["RE2PLAY_DRIVER_DIR"]), replay)
+            sys.exit(0)
         if os.environ.get("RE2PLAY_SHOP_DIR"):
             capture_shop(k, Path(os.environ["RE2PLAY_SHOP_DIR"]))
             sys.exit(0)

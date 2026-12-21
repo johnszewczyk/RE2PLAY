@@ -17,18 +17,21 @@ def compare(capture, *renders):
             keep[a:b] = False
     y = y[keep]
     x = load(renders[0])
-    # Anchor once on MAIN01 from 1 to 2 seconds, away from checkpoint startup.
+    # Use a single alignment inside the scored region. Earlier SDL stalls can
+    # shift the long run before body five.
     a = 44100
-    b = 2 * a
-    segment = y[a : b + 140000]
+    start = 2645668 if len(x) >= 7930 * 735 else a
+    b = start + a
+    segment = y[start : b + 140000]
     size = 1 << (len(segment) + a - 1).bit_length()
     cross = (
-        np.fft.rfft(segment, size, axis=0) * np.fft.rfft(x[a:b], size, axis=0).conj()
+        np.fft.rfft(segment, size, axis=0)
+        * np.fft.rfft(x[start:b], size, axis=0).conj()
     )
     dot = np.fft.irfft(cross.sum(1))[: len(segment) - a + 1]
     power = np.r_[0, (segment**2).sum(1).cumsum()]
     score = dot / np.sqrt(
-        np.maximum(1e-16, (power[a:] - power[:-a]) * (x[a:b] ** 2).sum())
+        np.maximum(1e-16, (power[a:] - power[:-a]) * (x[start:b] ** 2).sum())
     )
     if score.max() < 0.9:
         raise ValueError("Weak alignment")
@@ -40,7 +43,7 @@ def compare(capture, *renders):
         raise ValueError("Short capture")
     # Some overloaded runs also insert nonzero CD audio during stalls.
     # Check a clean interior passage on every pass without moving the offset.
-    for beat in beats[:4]:
+    for beat in beats[:4] if start == a else []:
         section = slice(beat + 8 * a, beat + 9 * a)
         u, v = x[section], y[section]
         similarity = np.sum(u * v) / (np.linalg.norm(u) * np.linalg.norm(v))
@@ -48,6 +51,26 @@ def compare(capture, *renders):
             raise ValueError(
                 f"Unreliable comparison at {beat}. Check SDL stalls and timing before scoring."
             )
+    if len(x) >= 7930 * 735:
+        # These downbeats come from the longer health-assisted register trace.
+        later = [2645668, 3174792, 3703914, 4233038, 4762160, 5291284, 5820406]
+        if len(y) < later[-1]:
+            raise ValueError("Short assisted capture")
+        for start in later[:-1]:
+            section = slice(start + 8 * a, start + 9 * a)
+            u, v = x[section], y[section]
+            if not np.sum(u * v) > 0.9 * np.linalg.norm(u) * np.linalg.norm(v):
+                raise ValueError(f"Lost alignment at sample {start}")
+        for render in renders:
+            x = load(render)
+            if len(x) < later[-1]:
+                raise ValueError("Short render")
+            print(render)
+            for i in range(6):
+                s = slice(later[i], later[i + 1])
+                stats(f"body {5 + i} stereo", x[s], y[s])
+            stats("all six", x[later[0] : later[-1]], y[later[0] : later[-1]])
+        return
     for render in renders:
         x = load(render)
         if min(len(x), len(y)) < 3850 * 735:

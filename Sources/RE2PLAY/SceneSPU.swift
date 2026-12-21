@@ -110,6 +110,9 @@ enum SceneSPU {
     let period: Int
     var step: Int
     var position = 0, index = 0
+    // The fifth bend begins 328 cycles into a sample. Carry the fractional
+    // duration so a held voice never loses an entire sample every eight loops.
+    var cycleRemainder: Int?
 
     mutating func next() -> Int? {
       while index < changes.count && changes[index].0 <= position {
@@ -118,7 +121,12 @@ enum SceneSPU {
       }
       guard let sample = decoder.next(data, step: step) else { return nil }
       position += 1
-      if position == period {
+      var duration = period
+      if let phase = cycleRemainder, phase + KendoDriver.bodyCycles % 768 >= 768 {
+        duration += 1
+      }
+      if position == duration {
+        if let phase = cycleRemainder { cycleRemainder = (phase + KendoDriver.bodyCycles) % 768 }
         position = 0
         index = 0
       }

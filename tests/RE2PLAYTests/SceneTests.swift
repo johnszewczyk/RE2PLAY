@@ -3,6 +3,21 @@ import XCTest
 @testable import RE2PLAY
 
 final class SceneTests: XCTestCase {
+  func testKendoDriver() {
+    XCTAssertEqual((0..<6).map { KendoDriver.predict($0 * 49).sample },
+      [2296543, 2825667, 3354789, 3883913, 4413035, 4942159])
+    XCTAssertEqual(KendoDriver.predict(16 * 49).sample - KendoDriver.predict(0).sample,
+      16 * 529123 + 2)
+    func latch(_ cycle: Int) -> Bool {
+      KendoDriver.Attack(keyOn: cycle, maskWrite: cycle + 130, previous: false,
+        requested: true).wet
+    }
+    XCTAssertTrue(latch(634))
+    XCTAssertFalse(latch(635))
+    XCTAssertFalse(latch(764))
+    XCTAssertTrue(latch(765))
+  }
+
   func testHeldVoicesKeepTheirPanAcrossCutsAndLoop() {
     let notes = [0, 2].map {
       SceneNote(
@@ -45,6 +60,9 @@ final class SceneTests: XCTestCase {
       XCTAssertEqual(attack, expected, "Key-on order or registers at tick \(r[0])")
     }
     XCTAssertEqual(clip.plan.loop, 1767418..<2296541)
+    XCTAssertEqual(clip.notes.count, KendoDriver.firstNote + KendoDriver.bodyNotes)
+    XCTAssertThrowsError(try KendoDriver.read("0 130 0 1 1 7 49", notes: clip.notes))
+    XCTAssertThrowsError(try KendoDriver.read("1760923523 1760923653 0 1 1 7 49", notes: clip.notes))
     let bodies = [44, 93, 142, 191]
     XCTAssertEqual(bodies.map { clip.notes[$0].start }, [180051, 709173, 1238297, 1767421])
     XCTAssertEqual(bodies.map { index in

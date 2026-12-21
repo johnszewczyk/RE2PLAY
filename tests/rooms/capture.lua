@@ -14,6 +14,7 @@ local limit=tonumber(os.getenv('LIMIT'))
 local events=assert(loadfile('events.lua'))()
 local listener
 local bp={}
+local experiment=os.getenv("SHOP_LOG") or ""
 local snapshots={}
 for tick in string.gmatch(os.getenv('KENDO_SNAPSHOTS') or '', '%d+') do snapshots[tonumber(tick)]=true end
 listener=PCSX.Events.createEventListener('GPU::Vsync',function()
@@ -60,6 +61,13 @@ listener=PCSX.Events.createEventListener('GPU::Vsync',function()
   repeat local ack=io.open('ack'..n,'r'); if ack then ack:close();break end until false
  end
  if os.getenv('KENDO_PASS') then
+  if experiment:match("^driver%-") then
+   f:write(string.format("H %d %d %d %d\n",n,h(0xcfd4e),ram[0xd75c0],ram[0xd75c8]))
+   -- Isolated experiment only. Keep the player alive without changing enemy flags.
+   if experiment~="driver-control" and n>=3350 then
+    ffi.cast("int16_t*",ram+0xcfd4e)[0]=200
+   end
+  end
   if snapshots[n] then save(n..'.pb',tostring(PCSX.createSaveState())) end
   if n>=limit then listener:remove();f:close();PCSX.quit(0) end
   return

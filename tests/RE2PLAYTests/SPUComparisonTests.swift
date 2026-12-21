@@ -42,6 +42,37 @@ final class SPUComparisonTests: XCTestCase {
       }
       try dump(bus, route)
       if r == 1 {
+        if let folder = env["RE2PLAY_DRIVER_DIR"] {
+          let root = URL(fileURLWithPath: folder)
+          let template = try String(contentsOf: root.appendingPathComponent("template.txt"))
+          XCTAssertEqual(KendoDriver.template.map { "(\($0.0), \($0.1))," }.joined(), template)
+          let text = try String(contentsOf: root.appendingPathComponent("attacks.txt"))
+          let lines = text.split(separator: "\n")
+          XCTAssertEqual(lines.count, 294)
+          let observed = try KendoDriver.read(text, notes: set.clips[slot].notes)
+          var exact = 0, sends = 0
+          for (i, line) in lines.enumerated() {
+            let a = try line.split(separator: " ").map { try XCTUnwrap(Int($0)) }
+            guard a.count == 7 else { return XCTFail("Invalid driver event") }
+            let note = set.clips[slot].notes[KendoDriver.firstNote + i % KendoDriver.bodyNotes]
+            XCTAssertEqual([note.program, note.key], Array(a[5...]))
+            let event = observed[i]
+            XCTAssertEqual(event.wet, a[4] != 0, "SPU latch at attack \(i)")
+            let prediction = KendoDriver.predict(i)
+            if prediction.sample == event.sample { exact += 1 }
+            if prediction.wet == event.wet { sends += 1 }
+          }
+          XCTAssertEqual(exact, 256)
+          XCTAssertEqual(sends, 268)
+          for (name, bus) in [
+            ("fixed", SceneBus(set.clips, extrapolate: false)),
+            ("dynamic", SceneBus(set.clips)),
+            ("observed", SceneBus(set.clips, observed: observed)),
+          ] {
+            bus.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
+            try dump(bus, name, count: 7930)
+          }
+        }
         if env["RE2PLAY_LONG_REPLAY"] == "1" {
           let shop = SceneBus(set.clips)
           shop.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))

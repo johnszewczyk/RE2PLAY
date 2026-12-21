@@ -49,6 +49,9 @@ score rounds to unity with 0.003% relative RMS error.
 
 ## How the loop changes
 
+These results cover the four-body reconstruction in 1.0.18. See the
+[driver study](kendo-driver.md) for the current prediction after body four.
+
 Each complete body has the same 49 attacks in the same order. The
 second downbeat lands exactly on the old schedule, yet the reverb sends
 already differ. The first body starts key 64 dry two seconds in. The
@@ -68,8 +71,8 @@ removes centered CD dialogue and also excludes centered music. The
 full stereo cosines on bodies 2–4 were about 0.9999999. The first four
 passes use timing and send observations from this route. The fifth is
 a check on repeating the fourth pattern. The game muted the music at
-update 3853 after 18 more attacks. The cause is unknown. The player
-keeps looping until the user changes the scene.
+update 3853 after 18 more attacks. The [death sequence](kendo-driver.md) issues the stop.
+The player keeps looping until the user changes the scene.
 
 Using nonoverlapping 100 ms side windows from each downbeat, the first
 score below 0.99 moved from 2.2 seconds into body 2 to 3.3 seconds into
