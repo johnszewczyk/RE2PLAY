@@ -15,6 +15,17 @@ final class SceneReverb {
   private var output = [SIMD2<Int>](repeating: .zero, count: 32)
   private var cursor = 0, time = 0
   private var active = false
+  func beginClock() { active = true }
+  // Copy into preallocated storage. Sharing a Swift array here would
+  // trigger copy-on-write allocation on the audio thread.
+  func restore(_ seed: SceneReverb) {
+    for i in delay.indices { delay[i] = seed.delay[i] }
+    for i in input.indices { input[i] = seed.input[i] }
+    for i in output.indices { output[i] = seed.output[i] }
+    cursor = seed.cursor
+    time = seed.time
+    active = seed.active
+  }
   func reset() {
     guard active else { return }
     for i in delay.indices { delay[i] = 0 }

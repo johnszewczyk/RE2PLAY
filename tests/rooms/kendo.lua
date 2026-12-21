@@ -8,10 +8,13 @@ return function(bp, frame, h, f)
    return true
   end))
  end
- local function volume(r,n)
+ local shop=os.getenv("SHOP_LOG")
+ local function volume(r,n,c)
+  if shop=="clock" and n==476 then f:write(string.format("M %d %d %d\n",n,c,tonumber(r.v1))) end
   local v=math.floor(bit.band(r.v1,511)/16)
   local base=0xcbcd0+v*54
   local seq,bank=h(base+16),h(base+24)
+  if shop and shop~="audio" and bit.band(r.v1,15)==0 then f:write(string.format("V %d %d %d %d %d %d %d\n",n,v,seq,bank,h(base+20),h(base+14),tonumber(r.v0))) end
   local keep=(seq==1 and bank==5 and n>=475) or (mode=='prior' and seq==0 and bank==5)
   -- Both stores discard v0 before its next use.
   if mode=='null' or not keep then r.v0=0 end
@@ -20,12 +23,13 @@ return function(bp, frame, h, f)
  hook(0x7f714,volume)
  -- CD samples can still reach SDL. The null run identifies these intervals.
  hook(0x7d1e0,function(r) r.v1=bit.band(r.v1,65534) end)
+ if shop=="audio" then return end
  if mode=='dry' then
   local mask
   hook(0x81cc0,function(r) mask=r.t0; r.t0=0 end)
   hook(0x81cd0,function(r) r.t0=mask end)
  end
- if mode=='mask' then
+ if mode=="mask" or shop then
   hook(0x7966c,function(r,n,c)
    f:write(string.format("F %d %d %d\n",n,c,tonumber(r.a2)+65536*tonumber(r.a3)))
   end)

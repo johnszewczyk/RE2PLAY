@@ -9,6 +9,7 @@ struct SceneSet {
     let notes: [SceneNote]
     let gains: [SIMD2<Int>]
     var fade = [SIMD2<Int>]()
+    var prelude: ShopPrelude?
     let plan: RE2LoopPlan
     let group: Int
 
@@ -29,13 +30,13 @@ struct SceneSet {
       } else {
         let file = try layer.file()
         var events = [SceneNote]()
-        let dry = try RE2BGMSynthesizer.renderLayer(file: file, levels: levels, kendo: group == 3) {
+        let dry = try RE2BGMSynthesizer.renderLayer(file: file, loopCount: group == 3 ? 4 : 1, levels: levels, kendo: group == 3) {
           events.append($0)
         }
         let seq = file.primarySequence
         let loop =
           group == 3
-          ? KendoClock.loop
+          ? KendoRepeats.loop
           : RE2LoopPlan.markedRange(
             start: seq?.loopStartSeconds, end: seq?.loopEndSeconds,
             rate: 44100, frames: dry.left.count)
@@ -44,6 +45,14 @@ struct SceneSet {
       }
       let gains = notes.map { $0.registers(master: levels[-1]!.volume, level: levels[$0.program]!) }
       self.init(notes: notes, gains: gains, plan: plan, group: group)
+      if group == 1 {
+        var lead = [SceneNote]()
+        _ = try RE2BGMSynthesizer.renderLayer(file: layer.file(), levels: levels, shop: true) {
+          lead.append($0)
+        }
+        let registers = lead.map { $0.registers(master: levels[-1]!.volume, level: levels[$0.program]!) }
+        prelude = ShopPrelude(lead, gains: registers)
+      }
       // The 90 observed sequence-volume updates also affect held notes.
       if group == 3 {
         for volume in stride(from: 109, through: 20, by: -1) {
@@ -142,7 +151,7 @@ final class SceneBus {
   private var tracks = Array(repeating: Track(), count: 5)
   private var voices = Array(repeating: Voice(), count: 22)
   private var serial = 0
-  private let effect = SceneReverb()
+  let effect = SceneReverb()
 
   init(_ clips: [SceneSet.Clip]) { self.clips = clips }
   func select(_ target: Target) {
@@ -231,6 +240,19 @@ final class SceneBus {
         if clips[current.slot].group == 0 {
           if elapsed == 223 * 735 { waitingForStreet = false }
           if elapsed == 295 * 735 { tracks[0].slot = current.destination }
+        } else if let prelude = clips[current.slot].prelude {
+          if elapsed < ShopPrelude.stop {
+            left[j] = prelude.left[elapsed]
+            right[j] = prelude.right[elapsed]
+            elapsed += 1
+            continue
+          }
+          if elapsed == ShopPrelude.stop {
+            stop(1)
+            effect.restore(prelude.history)
+            tracks[3].slot = current.destination
+            tracks[3].frame = elapsed - 475 * 735
+          }
         } else if elapsed == 475 * 735 {
           stop(1)
           tracks[3].slot = current.destination

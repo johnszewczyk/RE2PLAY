@@ -39,13 +39,18 @@ final class SceneTests: XCTestCase {
     let actual = clip.notes.enumerated().map { i, n in
       [n.start, n.program, n.key, n.pitch, clip.gains[i].x, clip.gains[i].y]
     }
-    XCTAssertEqual(actual.count, rows.count)
+    XCTAssertEqual(actual.count, rows.count + 3 * 49)
     for (r, attack) in zip(rows, actual) {
       let expected = [KendoClock.attack(r[9] - 475), r[1], r[2], r[12], r[13], r[14]]
       XCTAssertEqual(attack, expected, "Key-on order or registers at tick \(r[0])")
     }
-    XCTAssertEqual(clip.plan.loop, 180049..<709171)
-    XCTAssertEqual(clip.notes.filter { !$0.reverb }.map(\.key), [48, 48, 48, 36, 64, 55, 50])
+    XCTAssertEqual(clip.plan.loop, 1767418..<2296541)
+    let bodies = [44, 93, 142, 191]
+    XCTAssertEqual(bodies.map { clip.notes[$0].start }, [180051, 709173, 1238297, 1767421])
+    XCTAssertEqual(bodies.map { index in
+      clip.notes[index..<(index + 49)].filter { !$0.reverb }.count
+    }, [3, 3, 4, 2])
+    XCTAssertEqual(clip.notes.prefix(93).filter { !$0.reverb }.map(\.key), [48, 48, 48, 36, 64, 55, 50])
     XCTAssertEqual(clip.notes.filter { $0.sustain != nil }.map(\.key), [77, 76])
     XCTAssertEqual(clip.notes[4].start, 12 * 735 - 3)
     let held = try XCTUnwrap(clip.notes.firstIndex(where: { $0.key == 77 && $0.program == 5 }))
@@ -97,6 +102,17 @@ final class SceneTests: XCTestCase {
     // The pre-transition voices stop, but their shared reverb decays.
     XCTAssertGreaterThan(peak(5 * 735), 0)
     XCTAssertGreaterThan(peak(10 * 735), 0)
+    // Replaying after SUB_00 must restore a fresh copy of MAIN01's delay memory.
+    func handoff(_ id: Int, _ split: Int) -> [[Float]] {
+      replay.select(.init(slot: set.cues[1][1].slot, replay: id, destination: set.cues[1][2].slot))
+      if split > 0 { _ = peak(split) }
+      let lead = ShopPrelude.stop - split
+      var l = [Float](repeating: 0, count: lead + 8192)
+      var r = l
+      replay.fill(l.count, &l, &r)
+      return [Array(l.suffix(8192)), Array(r.suffix(8192))]
+    }
+    XCTAssertEqual(handoff(3, 0), handoff(4, ShopPrelude.stop - 1))
     let player = ScenePlayer(set)
     try player.offline()
     for (room, cue) in [(0, 0), (0, 8), (1, 1), (1, 2), (1, 3), (2, 5)] {

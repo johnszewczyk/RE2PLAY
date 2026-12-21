@@ -25,11 +25,11 @@ final class SPUComparisonTests: XCTestCase {
       } else {
         bus.select(.init(slot: slot))
       }
-      func dump(_ bus: SceneBus, _ name: String) throws {
+      func dump(_ bus: SceneBus, _ name: String, count: Int? = nil) throws {
         var samples = [Float]()
         var l = [Float](repeating: 0, count: 735)
         var rch = l
-        for _ in 0..<frames {
+        for _ in 0..<(count ?? frames) {
           bus.fill(735, &l, &rch)
           for i in l.indices {
             samples.append(l[i])
@@ -42,6 +42,11 @@ final class SPUComparisonTests: XCTestCase {
       }
       try dump(bus, route)
       if r == 1 {
+        if env["RE2PLAY_LONG_REPLAY"] == "1" {
+          let shop = SceneBus(set.clips)
+          shop.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
+          try dump(shop, "shop", count: 3850)
+        }
         let clip = set.clips[slot]
         var notes = clip.notes
         for i in notes.indices { notes[i].reverb = false }

@@ -28,7 +28,7 @@ def verify(path, digest):
     return path
 
 
-def replay(k, name, branch, frame, limit, buttons, mode="trace"):
+def replay(k, name, branch, frame, limit, buttons, mode="trace", shop=None):
     work = k / (mode + "-" + name if mode != "trace" else name)
     work.mkdir()
     diagnostic = name == "fade2"
@@ -79,7 +79,17 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace"):
             SDL_AUDIO_DRIVER="disk",
             SDL_AUDIO_DISK_OUTPUT_FILE=str(work / "output.raw"),
         )
-        if name == "mask":
+        if shop:
+            env["SHOP_LOG"] = shop
+            if shop == "audio":
+                env["SDL_AUDIO_DEVICE_SAMPLE_FRAMES"] = "1024"
+        if name == "mask" and shop:
+            frames = {1, 58, 271, 325, 378, 475, 477}
+            frames.update(
+                r[9] + 1 + 720 * j for r in rows if 720 <= r[9] < 1440 for j in range(4)
+            )
+            env["KENDO_SNAPSHOTS"] = ",".join(map(str, sorted(frames)))
+        elif name == "mask":
             env["KENDO_SNAPSHOTS"] = ",".join(
                 str(n) for n in sorted({r[9] + 1 for r in rows})
             )
@@ -123,6 +133,33 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace"):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+
+def capture_shop(k, destination):
+    import json
+
+    from shop import generate, verify_phase
+
+    destination.mkdir(mode=0o700)
+    keys = {}
+    for event in json.loads(
+        next((study / "evidence").glob("*-v28/input-events.json")).read_text()
+    ):
+        if event["downFrame"] >= 1200:
+            break
+        keys[event["downFrame"] - 1] = sum(1 << bit for bit in event["buttonMaskBits"])
+        keys[event["upFrame"] - 1] = 0
+    buttons = {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0}
+    replay(k, "prior", "v28", 1, 1700, keys, "kendo", "early")
+    (k / "kendo-prior").rename(k / "early")
+    replay(k, "mask", "v28", 1200, 3890, buttons, "kendo", "clock")
+    verify_phase(k / "early", k / "kendo-mask")
+    (destination / "KendoRepeats.swift").write_text(generate(k / "kendo-mask"))
+    shutil.copyfile(k / "early/output.raw", destination / "early.raw")
+    for name in ("early", "kendo-mask"):
+        shutil.copyfile(k / name / "frames", destination / (name + ".log"))
+    replay(k, "prior", "v28", 1200, 3930, buttons, "kendo", "audio")
+    shutil.copyfile(k / "kendo-prior/output.raw", destination / "prior.raw")
 
 
 def capture_kendo(k, destination):
@@ -201,6 +238,9 @@ if __name__ == "__main__":
             next(k.glob("*Track 1).bin")),
             "3eee42c8f920ed3d4cb5ab1a4271e3ae8c32efcbe511115bc7752eb3d00aaf87",
         )
+        if os.environ.get("RE2PLAY_SHOP_DIR"):
+            capture_shop(k, Path(os.environ["RE2PLAY_SHOP_DIR"]))
+            sys.exit(0)
         if os.environ.get("RE2PLAY_KENDO_DIR"):
             capture_kendo(k, Path(os.environ["RE2PLAY_KENDO_DIR"]))
             sys.exit(0)

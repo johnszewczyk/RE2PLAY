@@ -2,9 +2,8 @@
 
 Use **Full Studio → Room Mixer → R100-0B01 or R101-41C0 → Live Scenes → Replay trace**.
 This starts a new sequence clock. Street replay starts with SUB_01 and two
-muted MAIN0B programs. Gun shop replay starts MAIN01 from the beginning
-because its prior playing phase isn't recovered. It follows Kendo's later
-window attack. The trace ends with SUB_00 still playing. Use **Fade out**
+muted MAIN0B programs. Gun shop replay [rebuilds MAIN01’s playing phase](shop-phase.md)
+and carries the room reverb into Kendo’s window attack. The trace ends with SUB_00 still playing. Use **Fade out**
 to hear the separate script fade. The regular tour uses staged timing.
 
 ## Street exceptions

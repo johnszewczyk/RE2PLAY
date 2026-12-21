@@ -71,7 +71,7 @@ struct RE2BGMSynthesizer {
     // Mix in floating point before applying the shared effects and peak limit.
     static func renderLayer(file: BGMFile, seqIndex: Int? = nil, loopCount: Int = 1,
                             pitchOffset: Double = 0, pitchModel: PitchModel = .study,
-                            levels: [Int: Level]?, kendo: Bool = false, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
+                            levels: [Int: Level]?, kendo: Bool = false, shop: Bool = false, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
         try Task.checkCancellation()
         guard let index = file.index, let vab = file.vabs.first else {
             throw SynthesizerError.unindexedContainer
@@ -255,25 +255,40 @@ struct RE2BGMSynthesizer {
                                             down: tone.bendDown, up: tone.bendUp)
                     }
                     let onset = frame(n.startTick)
-                    let start = kendo ? KendoClock.attack(onset) : onset * 735
+                    let start: Int
+                    if shop {
+                        guard let offset = ShopPrelude.starts[n.startTick] else { continue }
+                        start = ShopPrelude.warmup + offset
+                    } else {
+                        start = onset * 735 + (kendo ? KendoRepeats.attacks[onset] ?? KendoClock.attacks[onset] ?? 0 : 0)
+                    }
                     let attackKey = (n.startTick << 12) | keyFor(channel: n.channel, note: n.note)
                     let pitch = word(attackBend[attackKey] ?? 8192)
                     let end = frame(n.endTick)
-                    let off = end * 735 + (kendo ? KendoClock.releases[end] ?? 0 : 0)
+                    let off = shop ? ShopPrelude.warmup + (ShopPrelude.releases[n.endTick] ?? ShopPrelude.stop)
+                        : end * 735 + (kendo ? KendoClock.releases[end] ?? KendoRepeats.releases[end] ?? 0 : 0)
                     let held = kendo && onset == 5 && (n.note == 76 || n.note == 77)
-                    let loop = held ? (KendoClock.loop.lowerBound - start)..<(KendoClock.loop.upperBound - start) : nil
+                    let repeatRange = loopCount == 4 ? KendoRepeats.loop : KendoClock.loop
+                    let loop = held ? (repeatRange.lowerBound - start)..<(repeatRange.upperBound - start) : nil
                     // A held or releasing voice can receive bends beyond its SEQ note-off.
                     var changes = [(Int, Int)]()
                     for event in bendHistory[n.channel] ?? [] where event.tick > n.startTick {
                         let time = frame(event.tick)
-                        let correction = kendo ? KendoClock.pitch[time * 100 + n.note] : nil
+                        let id = time * 100 + n.note
+                        let correction = kendo ? (KendoClock.pitch[id] ?? KendoRepeats.pitch[id]) : nil
                         if event.tick <= n.endTick || correction != nil {
                             changes.append((time * 735 + (correction ?? 0) - start, word(event.val)))
                         }
                     }
-                    let live = try SceneSPU.render(data, tone: tone, pitch: pitch, changes: changes,
+                    var live = try SceneSPU.render(data, tone: tone, pitch: pitch, changes: changes,
                                                   keyOff: max(kendo ? 1 : 735, off - start), sustainLoop: loop)
-                    let send = tone.reverb && !(kendo && KendoClock.dry.contains(onset * 100 + n.note))
+                    if shop {
+                        let mute = ShopPrelude.mute(n.startTick, n.note, tone.pan) + ShopPrelude.warmup
+                        if start + live.samples.count > mute { live.samples.removeLast(start + live.samples.count - mute) }
+                    }
+                    let id = onset * 100 + n.note
+                    let send = tone.reverb && !(kendo && (KendoClock.dry.contains(id) || KendoRepeats.dry.contains(id)))
+                        && !(shop && n.startTick == 3 && n.note == 43)
                     scene(SceneNote(start: start, program: n.program, key: n.note, pitch: pitch,
                                     velocity: n.velocity * n.volume / 127, toneVolume: tone.volume,
                                     tonePan: tone.pan, channelPan: n.pan, samples: live.samples,
