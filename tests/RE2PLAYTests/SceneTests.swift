@@ -3,6 +3,27 @@ import XCTest
 @testable import RE2PLAY
 
 final class SceneTests: XCTestCase {
+  func testKendoCompetition() throws {
+    var pool = KendoCompetition()
+    pool.effect(0, key: 61)
+    XCTAssertEqual(pool.take(40, length: 10, priority: 2)?.slot, 1)
+    let reused = try XCTUnwrap(pool.take(41, length: 10, priority: 2))
+    XCTAssertEqual(reused.slot, 0)
+    XCTAssertFalse(reused.previous)
+    XCTAssertTrue(try XCTUnwrap(pool.take(51, length: 10, priority: 2)).previous)
+
+    var full = KendoCompetition()
+    for _ in 0..<20 { _ = full.take(0, length: 100, priority: 2) }
+    XCTAssertNil(full.take(1, length: 10, priority: 0))
+
+    var release = KendoCompetition()
+    release.effect(0, key: 71)
+    release.effect(1, key: 60)
+    for _ in 0..<18 { _ = release.take(2, length: 100, priority: 2) }
+    XCTAssertEqual(release.take(54, length: 30, priority: 0)?.slot, 1)
+    XCTAssertEqual(release.take(55, length: 30, priority: 0)?.slot, 0)
+  }
+
   func testKendoDriver() {
     XCTAssertEqual((0..<6).map { KendoDriver.predict($0 * 49).sample },
       [2296543, 2825667, 3354789, 3883913, 4413035, 4942159])

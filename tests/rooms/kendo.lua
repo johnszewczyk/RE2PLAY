@@ -14,6 +14,29 @@ return function(bp, frame, h, f)
   hook(0x5b6f0,function(r,n) f:write(string.format("C %d %x %x\n",n,r.ra,r.a0)) end)
   hook(0x81cc0,function(r,n,c) f:write(string.format("R %d %d %d\n",n,c,bit.band(r.t0,0xffffff))) end)
  end
+ if shop=="driver-assist" then
+  local ram=PCSX.getMemPtr()
+  local function slots(r,n,c)
+   local a={"A",n,c,tonumber(r.ra),ram[0xdcc3f]}
+   for v=0,21 do
+    local b=0xcbcd0+54*v
+    a[#a+1]=string.format("%d,%d,%d,%d",ram[b+29],h(b+6),h(b+26),h(b+2))
+   end
+   f:write(table.concat(a," "),"\n")
+  end
+  -- Log driver state separately from ENVX at every flush for lifetime checks.
+  hook(0x79598,function(r,n,c)
+   local busy,live=0,0
+   for v=0,21 do
+    local b=0xcbcd0+54*v
+    if ram[b+29]~=0 then busy=busy+2^v end
+    if h(b+6)~=0 then live=live+2^v end
+   end
+   f:write(string.format("L %d %d %d\n",n,busy,live))
+  end)
+  hook(0x81774,slots)
+  hook(0x818f8,function(r,n,c) f:write(string.format("B %d %d %d\n",n,c,r.s0)) end)
+ end
  local function volume(r,n,c)
   if shop=="clock" and n==476 then f:write(string.format("M %d %d %d\n",n,c,tonumber(r.v1))) end
   local v=math.floor(bit.band(r.v1,511)/16)

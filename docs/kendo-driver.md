@@ -46,7 +46,7 @@ The interpreter hooks precede the stores. Adding three cycles to each
 hook time for this comparison fits the ten bodies. Other nearby offsets
 also fit these data. This does not establish the precise hardware delay.
 
-**Standalone playback** predicts all six later downbeats and 256 of
+**Standalone playback in 1.0.19** predicts all six later downbeats and 256 of
 294 attack samples exactly. Repeating body four got 115. Without the
 game’s sound effects the old slot bit is uncertain. The fallback assumes
 wet unless all four earlier allocations had a clear bit. It got 268 of
@@ -62,7 +62,9 @@ mode. After the last supplied body, prediction resumes. Both modes
 reuse the fourth body’s per-note envelopes, releases and bend shapes.
 Later pitch writes and effect allocations remain sources of error.
 
-## Stereo comparison
+## Stereo comparison in 1.0.19
+
+See [voice competition](kendo-competition.md) for the newer standalone model.
 
 | Body | Fixed fourth body | Standalone clock | Local trace |
 |---:|---:|---:|---:|

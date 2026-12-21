@@ -10,6 +10,7 @@ struct SceneSet {
     let gains: [SIMD2<Int>]
     var fade = [SIMD2<Int>]()
     var prelude: ShopPrelude?
+    var priorSends = [Bool]()
     let plan: RE2LoopPlan
     let group: Int
 
@@ -55,6 +56,7 @@ struct SceneSet {
       }
       // The 90 observed sequence-volume updates also affect held notes.
       if group == 3 {
+        priorSends = previous?.priorSends ?? KendoCompetition.priorSends(notes)
         for volume in stride(from: 109, through: 20, by: -1) {
           for event in notes {
             fade.append(
@@ -284,14 +286,14 @@ final class SceneBus {
           tracks[g].frame >= KendoRepeats.loop.upperBound
         {
           if tracks[g].pending == nil {
-            tracks[g].pending = observed.first ?? KendoDriver.predict(0)
+            tracks[g].pending = observed.first ?? KendoDriver.predict(0, priorSends: clip.priorSends)
           }
           while let attack = tracks[g].pending, attack.sample <= tracks[g].frame {
             let ordinal = tracks[g].ordinal
             trigger(slot, KendoDriver.firstNote + ordinal % KendoDriver.bodyNotes, wet: attack.wet)
             let next = ordinal + 1
             tracks[g].ordinal = next
-            tracks[g].pending = next < observed.count ? observed[next] : KendoDriver.predict(next)
+            tracks[g].pending = next < observed.count ? observed[next] : KendoDriver.predict(next, priorSends: clip.priorSends)
           }
           tracks[g].frame += 1
           continue

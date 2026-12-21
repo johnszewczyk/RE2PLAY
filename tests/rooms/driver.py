@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from statistics import median
 
+from competition import extract
 from kendo import rows
 
 period = 720 * 263 * 2146
@@ -107,6 +108,7 @@ def capture(k, destination, replay):
         verify_stop(work / "frames", mode == "control")
         if mode == "assist":
             analyze(work, destination)
+            extract(work / "frames", destination)
         if mode == "audio":
             shutil.copyfile(work / "output.raw", destination / "driver.raw")
         shutil.copyfile(work / "frames", destination / (mode + ".log"))
