@@ -1,6 +1,10 @@
 # Running Kendo’s shop from a single state
 
-The actor experiment predicts **23 of 26 dry SUB_00 attacks** with
+The [CPU and interrupt study](kendo-irq.md) supersedes the clock below.
+The short commands now use the CPU model and produce one false positive.
+The optional interrupt capture resolves all 26 dry starts.
+
+The original actor experiment predicts **23 of 26 dry SUB_00 attacks** with
 two false positives in bodies 5–10. The normal player gets six with
 one false positive. The new path uses the original game's resident
 code and data, so it remains an optional research tool.

@@ -249,9 +249,14 @@ if __name__ == "__main__":
             capture(k, Path(os.environ["RE2PLAY_DRIVER_DIR"]), replay)
             sys.exit(0)
         if os.environ.get("RE2PLAY_ACTOR_DIR"):
-            from driver import seed_only
+            from driver import actor_capture
 
-            seed_only(k, Path(os.environ["RE2PLAY_ACTOR_DIR"]), replay)
+            actor_capture(
+                k,
+                Path(os.environ["RE2PLAY_ACTOR_DIR"]),
+                replay,
+                irq=os.environ.get("RE2PLAY_IRQ") == "1",
+            )
             sys.exit(0)
         if os.environ.get("RE2PLAY_SHOP_DIR"):
             capture_shop(k, Path(os.environ["RE2PLAY_SHOP_DIR"]))

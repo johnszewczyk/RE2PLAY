@@ -49,7 +49,8 @@ struct KendoCompetition {
 
   // Bank 3 lifetime in driver updates. A cleanup sweep can reclaim a
   // silent channel one update sooner at the 16-update boundary.
-  mutating func effect(_ now: Int, key: Int) {
+  @discardableResult
+  mutating func effect(_ now: Int, key: Int) -> (slot: Int, live: Int)? {
     let life: Int
     switch key {
     case 60: life = 58
@@ -61,14 +62,17 @@ struct KendoCompetition {
     case 71: life = 198
     case 72: life = 87
     case 73: life = 99
-    default: return
+    default: return nil
     }
     let length = life + ((now + life) % 16 == 5 ? 0 : 1)
-    _ = take(now, length: length, priority: 0, tail: key == 60 ? 15 : 0)
+    guard let owner = take(now, length: length, priority: 0, tail: key == 60 ? 15 : 0)
+    else { return nil }
+    // Last update with nonzero ENVX, relative to the request.
+    return (owner.slot, life - (key == 69 ? 15 : 16))
   }
 
   struct Part {
-    let frame, length, priority: Int
+    let frame, length, priority, live: Int
     init(_ note: SceneNote, origin: Int) {
       frame = (note.start - origin + 367) / 735
       // ENVX is sampled before the next round of requests. Three short
@@ -80,6 +84,7 @@ struct KendoCompetition {
       default: extra = 0
       }
       length = (note.samples.count + 734) / 735 + 1 + extra
+      live = length - extra - 2
       priority = note.priority
     }
   }

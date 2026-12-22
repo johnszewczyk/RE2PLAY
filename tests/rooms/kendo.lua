@@ -9,7 +9,7 @@ return function(bp, frame, h, f)
   end))
  end
  local shop=os.getenv("SHOP_LOG")
- if shop=="shop-seed" or shop=="driver-assist" then
+ if shop=="shop-seed" or shop=="driver-assist" or shop=="driver-irq" then
   -- One initial room state before the first zombie disengages.
   hook(0x5c5e4,function(_,n)
    if n~=982 then return end
@@ -20,6 +20,18 @@ return function(bp, frame, h, f)
   if shop=="shop-seed" then return end
  end
  if shop=="driver-audio" then shop="audio" end
+ -- Only time the first game IRQ dispatch after each VBlank. Exit
+ -- before installing sound hooks. No reference writes or envelope data.
+ if shop=="driver-irq" then
+  local seen=-1
+  hook(0x862f8,function(_,n,c)
+   if n>=480 and n~=seen then
+    seen=n
+    f:write(string.format("I %d %d\n",n,c))
+   end
+  end)
+  return
+ end
  if shop=="driver-control" or shop=="driver-assist" then
   hook(0x5b6f0,function(r,n) f:write(string.format("C %d %x %x\n",n,r.ra,r.a0)) end)
   hook(0x81cc0,function(r,n,c) f:write(string.format("R %d %d %d\n",n,c,bit.band(r.t0,0xffffff))) end)

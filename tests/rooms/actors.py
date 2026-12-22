@@ -88,7 +88,7 @@ def interventions(runner, seed):
         raise ValueError("Unexpected unassisted health")
 
 
-def predict(seed, folder, *, check=False):
+def predict(seed, folder, *, check=False, legacy=False):
     if (
         seed.stat().st_size != 0x200000
         or hashlib.sha256(seed.read_bytes()).hexdigest() != SEED
@@ -113,26 +113,30 @@ def predict(seed, folder, *, check=False):
         if check:
             interventions(runner, seed)
     lines = result.stdout.splitlines()
+    motors = [
+        tuple(map(int, line.split()[1:])) for line in lines if line.startswith("W ")
+    ]
+    if [n for n, _, _ in motors] != list(range(982, 7918, 2)):
+        raise ValueError("Incomplete motor stream")
+    lines = [line for line in lines if not line.startswith("W ")]
     requests = [(int(a[1]), int(a[3])) for a in map(str.split, lines) if a[0] == "Z"]
     effects = flush(requests)
-    delta = cost(effects)
-    baseline = dict(zip(sorted(set(SCORE)), BASE))
-    cycles = [
-        baseline[n] + i * PERIOD + delta[n + 720 * i]
-        for i in range(4, 10)
-        for n in SCORE
-    ]
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    write(folder, "actors", effects, cycles)
-    print(
-        "Predicted",
-        len(requests),
-        "requests,",
-        len(effects),
-        "effect starts,",
-        len(cycles),
-        "music attacks",
+    (folder / "motors.txt").write_text(
+        "".join(f"{n} {int(bool(low or high))}\n" for n, low, high in motors)
     )
+    (folder / "actors-fx.txt").write_text("".join(f"{n} {key}\n" for n, key in effects))
+    if legacy:
+        # Reproduce the older clock only in the comparison suite.
+        delta = cost(effects)
+        baseline = dict(zip(sorted(set(SCORE)), BASE))
+        cycles = [
+            baseline[n] + i * PERIOD + delta[n + 720 * i]
+            for i in range(4, 10)
+            for n in SCORE
+        ]
+        write(folder, "actors", effects, cycles)
+    print("Predicted", len(requests), "requests,", len(effects), "effect starts")
     return lines, effects
 
 

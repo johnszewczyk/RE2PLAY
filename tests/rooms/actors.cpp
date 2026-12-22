@@ -374,6 +374,16 @@ int main(int argc, char **argv) {
     }
     run(0x26778, 0x26954); // Skeletons and position history
     run(0x26998, 0x269a0); // Restore the main stack
+
+    // The controller update services both 32-entry vibration queues.
+    // Keep the motor values separate from the actor verification stream.
+    r[31] = 0x80010000;
+    r[4] = 0x800eaad8;
+    run(0x396fc, 0x10000);
+    U small = r[2];
+    r[4] = 0x800eac28;
+    run(0x396fc, 0x10000);
+    printf("W %u %u %u\n", n, small, r[2]);
   }
   return ferror(stdout) ? 1 : 0;
 }

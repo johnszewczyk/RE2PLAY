@@ -85,7 +85,7 @@ def analyze(folder, out):
             )
 
 
-def verify_stop(path, control):
+def verify_stop(path, control, end=7950):
     health = {a[0]: (a[1], a[3]) for kind, a in events(path) if kind == "H"}
     if control:
         commands = [
@@ -97,17 +97,44 @@ def verify_stop(path, control):
             raise ValueError("Expected the death sequence stop commands")
         if [health[n] for n in (3637, 3829, 3853)] != [(0, 1), (-30, 1), (-30, 2)]:
             raise ValueError("Unexpected health or sequence state")
-    elif any(health[n][1] != 1 for n in range(3350, 7951)):
+    elif any(health[n][1] != 1 for n in range(3350, end + 1)):
         raise ValueError("SUB_00 stopped in the assisted run")
 
 
 buttons = {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0}
 
 
-def seed_only(k, destination, replay):
+def actor_capture(k, destination, replay, *, irq):
     destination.mkdir(mode=0o700)
-    replay(k, "prior", "v28", 1200, 984, buttons, "kendo", "shop-seed")
-    predict(k / "kendo-prior" / "shop.ram", destination)
+    replay(
+        k,
+        "prior",
+        "v28",
+        1200,
+        7920 if irq else 984,
+        buttons,
+        "kendo",
+        "driver-irq" if irq else "shop-seed",
+    )
+    work = k / "kendo-prior"
+    predict(work / "shop.ram", destination, legacy=False)
+    if irq:
+        verify_stop(work / "frames", False, 7920)
+        dispatch(work / "frames", destination)
+
+
+def dispatch(log, destination):
+    times = []
+    for line in log.read_text().splitlines():
+        tag, *data = line.split()
+        if tag == "I":
+            n, cycle = map(int, data)
+            times.append((n, cycle))
+        elif tag != "H":
+            raise ValueError("Unexpected data in interrupt-only capture")
+    if [n for n, _ in times] != list(range(480, 7920)):
+        raise ValueError("Incomplete IRQ stream")
+    (destination / "irq.txt").write_text("".join(f"{n} {c}\n" for n, c in times))
 
 
 def capture(k, destination, replay):
@@ -117,7 +144,9 @@ def capture(k, destination, replay):
         replay(k, "prior", "v28", 1200, limit, buttons, "kendo", "driver-" + mode)
         verify_stop(work / "frames", mode == "control")
         if mode == "assist":
-            prediction = predict(work / "shop.ram", destination, check=True)
+            prediction = predict(
+                work / "shop.ram", destination, check=True, legacy=True
+            )
             analyze(work, destination)
             extract(work / "frames", destination)
             verify(prediction, work / "frames", destination / "effects.txt")

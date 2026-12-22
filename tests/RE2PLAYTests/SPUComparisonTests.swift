@@ -42,12 +42,24 @@ final class SPUComparisonTests: XCTestCase {
       }
       try dump(bus, route)
       if r == 1 {
+        var estimates = [KendoDriver.Attack]()
+        var dispatched = [KendoScheduler.Event]()
         if let folder = env["RE2PLAY_ACTOR_DIR"] {
-          let attacks = try actorReplay(
-            URL(fileURLWithPath: folder), notes: set.clips[slot].notes, output: dir)
-          let predicted = SceneBus(set.clips, observed: attacks)
-          predicted.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
-          try dump(predicted, "actors", count: 7930)
+          let root = URL(fileURLWithPath: folder)
+          let notes = set.clips[slot].notes
+          let hasIRQ = FileManager.default.fileExists(atPath: root.appendingPathComponent("irq.txt").path)
+          let irq = hasIRQ ? try pairs(root, "irq.txt") : []
+          if hasIRQ && irq.isEmpty { return XCTFail("Empty interrupt capture") }
+          let events = try KendoScheduler.predict(
+            notes: notes, effects: pairs(root, "actors-fx.txt"), motors: pairs(root, "motors.txt"),
+            irq: irq)
+          for name in irq.isEmpty ? ["actors"] : ["actors", "irq"] {
+            let attacks = try actorReplay(events, notes: notes, output: dir, irq: name == "irq")
+            if name == "actors" { estimates = attacks } else { dispatched = events }
+            let predicted = SceneBus(set.clips, observed: attacks)
+            predicted.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
+            try dump(predicted, name, count: 7930)
+          }
         }
         if let folder = env["RE2PLAY_DRIVER_DIR"] {
           let root = URL(fileURLWithPath: folder)
@@ -63,7 +75,16 @@ final class SPUComparisonTests: XCTestCase {
           let observed = try KendoDriver.read(text, notes: set.clips[slot].notes)
           if FileManager.default.fileExists(atPath: root.appendingPathComponent("effects.txt").path)
           {
+            if !dispatched.isEmpty {
+              XCTAssertEqual(dispatched.map(\.owner), try pairs(root, "slots.txt").map { $0.0 })
+            }
             try verifyCompetition(root, notes: set.clips[slot].notes, lines: lines)
+          }
+          if !estimates.isEmpty {
+            let matched = zip(estimates, observed)
+            XCTAssertEqual(matched.filter { $0.sample == $1.sample }.count, 290)
+            XCTAssertEqual(matched.filter { !$0.wet && !$1.wet }.count, 23)
+            XCTAssertEqual(matched.filter { !$0.wet && $1.wet }.count, 1)
           }
           var exact = 0
           var hits = 0
@@ -73,6 +94,11 @@ final class SPUComparisonTests: XCTestCase {
             guard a.count == 7 else { return XCTFail("Invalid driver event") }
             let note = set.clips[slot].notes[KendoDriver.firstNote + i % KendoDriver.bodyNotes]
             XCTAssertEqual([note.program, note.key], Array(a[5...]))
+            if !dispatched.isEmpty {
+              XCTAssertEqual(dispatched[i].dispatched, a[0], "Cycle at attack \(i)")
+              XCTAssertEqual(dispatched[i].previous, a[2] != 0)
+              XCTAssertEqual(a[3], 1)
+            }
             let event = observed[i]
             XCTAssertEqual(event.wet, a[4] != 0, "SPU latch at attack \(i)")
             let prediction = KendoDriver.predict(i, priorSends: prior)
@@ -158,24 +184,19 @@ final class SPUComparisonTests: XCTestCase {
   }
 
   // Export an optional predicted replay without opening the comparison log.
-  private func actorReplay(_ root: URL, notes: [SceneNote], output: URL) throws
-    -> [KendoDriver.Attack]
-  {
-    let fx = try pairs(root, "actors-fx.txt")
-    let times = try pairs(root, "actors-clock.txt")
-    guard fx.count == 426, fx.allSatisfy({ (985..<7920).contains($0.0) }),
-      times.map({ $0.0 }) == Array(0..<294), notes.count >= KendoDriver.firstNote + 49
-    else { throw CocoaError(.fileReadCorruptFile) }
-    let owners = try simulate(fx, notes: notes, intro: false)
+  private func actorReplay(
+    _ events: [KendoScheduler.Event], notes: [SceneNote], output: URL, irq: Bool
+  ) throws -> [KendoDriver.Attack] {
     var text = ""
-    for (i, cycle) in times {
-      guard (0...(Int.max - 130)).contains(cycle) else { throw CocoaError(.fileReadCorruptFile) }
-      let note = notes[KendoDriver.firstNote + i % 49]
+    for (i, event) in events.enumerated() {
+      let cycle = irq ? try XCTUnwrap(event.dispatched) : event.estimated
+      let note = notes[KendoDriver.firstNote + i % KendoDriver.bodyNotes]
       // Column five is reserved for a snapshot result. None was used.
-      text += "\(cycle) \(cycle + 130) \(owners[i].previous ? 1 : 0) 1 -1 \(note.program) \(note.key)\n"
+      text += "\(cycle) \(cycle + 130) \(event.previous ? 1 : 0) 1 -1 \(note.program) \(note.key)\n"
     }
     let attacks = try KendoDriver.read(text, notes: notes)
-    try text.write(to: output.appendingPathComponent("predicted.txt"), atomically: true, encoding: .utf8)
+    let file = irq ? "irq-predicted.txt" : "predicted.txt"
+    try text.write(to: output.appendingPathComponent(file), atomically: true, encoding: .utf8)
     return attacks
   }
 
