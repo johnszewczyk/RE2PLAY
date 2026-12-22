@@ -1,5 +1,7 @@
 # Kendo’s SUB_00 at the sample level
 
+For current playback and its remaining timing inputs, see the [native driver](native-driver.md).
+
 The [single-state study](room-score.md) removes the four-loop Kendo calibration and checks a second room with two music layers.
 
 This test compares the PC score and MAIN01 instruments in RE2PLAY with
@@ -31,8 +33,8 @@ An initial dry capture failed fixed alignment during a busy build.
 The fresh dry pass removed 194,901 padding frames and used an offset
 of 43,214. No sections from different recordings were spliced.
 
-Exact agreement requires the optional timing file. On bodies 5–10 the
-normal launch scored 0.991208 stereo cosine. The older key-on-only
+At the time of this study, exact agreement required the optional timing file. On bodies 5–10 the
+earlier normal launch scored 0.991208 stereo cosine. The older key-on-only
 replay scored 0.999864 with the revised envelope. Its timing approximation
 still accumulates pitch error.
 

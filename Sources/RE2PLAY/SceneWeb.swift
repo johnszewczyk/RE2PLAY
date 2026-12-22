@@ -52,7 +52,7 @@ enum SceneWeb {
   const starts = paths.map(path=>path[0]);
   const alley = [0,1,[-11500,20144],2,6,7,6,2,3,4,5];
   let room,cut,eventIndex,pos,cues,playing,timer,tour;
-  let trace=null,serial=0;
+  let trace=null,serial=0,replay=0;
   // Relative VSync, camera, music state and sampled X/Z. A negative
   // music state denotes the opening street's initially muted programs.
   const captures=[
@@ -150,7 +150,7 @@ enum SceneWeb {
     el('scenePlay').textContent=playing?'Pause':'Play';
     el('sceneTour').textContent=tour?'End tour':'Start tour';
     draw();
-    send('sceneChange',{room,cue,playing,replay:trace?serial:0,overlay:el('sceneIntro').checked});
+    send('sceneChange',{room,cue,playing,replay,overlay:el('sceneIntro').checked});
   }
   function move(e) {
     const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
@@ -168,7 +168,8 @@ enum SceneWeb {
   svg.onpointerdown=e=>{halt(); update(); svg.setPointerCapture(e.pointerId); move(e);};
   svg.onpointermove=e=>{if(svg.hasPointerCapture(e.pointerId)) move(e);};
   let leg,last;
-  function halt() {
+  function halt(keepAudio=false) {
+    if(!keepAudio) replay=0;
     cancelAnimationFrame(timer);
     tour=leg=trace=null;
     el('sceneTrace').textContent='Replay trace';
@@ -184,12 +185,14 @@ enum SceneWeb {
       cut=camera; trace.cue=eventIndex=cue; pos=[x,z];
       update();
     }
-    if(trace.index+1===rows.length) { halt(); update(); return; }
+    // The final camera row arrives well before the music ends. Changing
+    // the replay ID here would reset the SPU delay and interrupt the tail.
+    if(trace.index+1===rows.length) { halt(true); update(); return; }
     timer=requestAnimationFrame(replayFrame);
   }
   el('sceneTrace').onclick=()=>{
     if(trace) { halt(); update(); return; }
-    halt(); playing=true; serial++;
+    halt(); playing=true; replay=++serial;
     trace={time:0,index:-1};
     last=performance.now();
     replayFrame(last);

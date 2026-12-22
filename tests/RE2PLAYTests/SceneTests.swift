@@ -112,7 +112,7 @@ final class SceneTests: XCTestCase {
     let files = ["MAIN0B", "SUB_01", "MAIN01", "SUB_00", "MAIN00"].map {
       root.appendingPathComponent($0 + ".BGM")
     }
-    let set = try SceneSet(RoomCatalog.shared.build(files: files, recordings: []))
+    let set = try SceneSet(RoomCatalog.shared.build(files: files, recordings: []), timing: .legacy)
     XCTAssertEqual(set.clips.count, 15)
     XCTAssertEqual(set.cues.map(\.count), [9, 4, 8])
     XCTAssertEqual(set.cues[1].map { $0.slot < 0 }, [true, false, false, true])

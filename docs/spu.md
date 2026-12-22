@@ -1,8 +1,10 @@
 # How close does Live Scenes sound?
 
+In 1.0.23 the [native driver](native-driver.md) matches the reference music in both rooms during Replay trace. Its timing still uses route-specific CPU measurements.
+
 The [single-state study](room-score.md) removes the four-loop Kendo calibration and checks a second room with two music layers.
 
-Play **R100-0B01** or **R101-41C0** in **Full Studio → Room Mixer → Live Scenes → Replay trace**. The street layers SUB_01 over MAIN0B. In the gun shop, MAIN01 stops and Kendo's SUB_00 borrows its instruments. The comparison starts at the SUB_00 command, so it excludes the earlier shop music.
+Play **R100-0B01** or **R101-41C0** in **Full Studio → Room Mixer → Live Scenes → Replay trace**. The street layers SUB_01 over MAIN0B. In the gun shop, MAIN01 stops and Kendo's SUB_00 borrows its instruments. The sample comparison starts at the first SUB_00 attack and includes the remaining MAIN01 reverb.
 
 For the ten-body sample comparison and optional playback file, see [Kendo’s SUB_00 at the sample level](kendo-pcm.md).
 
@@ -32,9 +34,9 @@ Each observation covers about 11.6 ms. The script matches the layer, attack fram
 ## Implementation and limits
 
 - [Voice rendering](../Sources/RE2PLAY/SceneSPU.swift) carries ADPCM history through repeat points, advances a fixed-point pitch accumulator, uses the four Gaussian taps and steps the integer attack, decay, sustain and release envelope per sample. The startup delay is fixed at five samples. Precomputed releases have a four-second safety limit.
-- [Allocation](../Sources/RE2PLAY/ScenePlayer.swift) follows the driver at 0x80081774. The slot count at 0x800D7854 was 22 in both rooms. A free slot wins. Otherwise an incoming tone can replace a voice of equal or lower priority. The lowest priority loses first, then the quietest envelope, then the oldest allocation. The player samples envelope levels at nominal 60 Hz. For SUB_00 from body five onward, a separate silent pool estimates how effects change the previous send bit.
-- [Reverb](../Sources/RE2PLAY/SceneReverb.swift) uses the captured 32 registers, base 0xF6F8 and stereo return depth 0x4080. It filters and decimates the send, runs reflections, four comb taps and two all-pass stages in shared delay memory at 22.05 kHz per side, then returns stereo at 44.1 kHz. Tone mode selects the send. MAIN0B stays dry, SUB_01 sends programs 0 through 7, and SUB_00 requests reverb on all its tones. Seven first-pass key-ons start dry in the captured room. The shop handoff preserves the tail. The alley stays dry pending verification.
-- The regular library, static mixer and FLAC path use their existing renderer. Gun shop replay [rebuilds MAIN01 and its delay memory](shop-phase.md) before the first audible sample and uses measured corrections across four SUB_00 loops.
+- [Allocation](../Sources/RE2PLAY/ScenePlayer.swift) follows the driver at 0x80081774. The slot count at 0x800D7854 was 22 in both rooms. A free slot wins. Otherwise an incoming tone can replace a voice of equal or lower priority. The lowest priority loses first, then the quietest envelope, then the oldest allocation. The player samples envelope levels at nominal 60 Hz. The native driver separately schedules effect competition and send changes through ten bodies.
+- [Reverb](../Sources/RE2PLAY/SceneReverb.swift) uses the captured 32 registers, base 0xF6F8 and stereo return depth 0x4080. It filters and decimates the send, runs reflections, four comb taps and two all-pass stages in shared delay memory at 22.05 kHz per side, then returns stereo at 44.1 kHz. Tone mode requests the send. MAIN0B requests dry playback, SUB_01 sends programs 0 through 7, and SUB_00 requests reverb on all its tones. Seven first-pass key-ons start dry in the captured room. The shop handoff preserves the tail. The alley stays dry pending verification.
+- The regular library, static mixer and FLAC path use their existing renderer. Gun shop replay [rebuilds MAIN01 and its delay memory](shop-phase.md) before the first audible sample and schedules SUB_00 from the PC score.
 
 The implementation targets the observed [PCSX-Redux](https://github.com/grumpycoders/pcsx-redux) build 6d083a39. See [PSX-SPX on the sound processing unit](https://psx-spx.consoledev.net/soundprocessingunitspu/) for hardware register and filter conventions.
 

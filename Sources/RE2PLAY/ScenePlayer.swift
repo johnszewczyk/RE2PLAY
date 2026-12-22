@@ -10,6 +10,7 @@ struct SceneSet {
     let gains: [SIMD2<Int>]
     var fade = [SIMD2<Int>]()
     var prelude: ShopPrelude?
+    var streetHistory: SceneReverb?
     var priorSends = [Bool]()
     let plan: RE2LoopPlan
     let group: Int
@@ -21,7 +22,8 @@ struct SceneSet {
       self.group = group
     }
 
-    init(_ layer: RoomMix.Layer, group: Int, sharing previous: Clip?, leadTiming: ShopTiming? = nil, automation: KendoAutomation? = nil) throws {
+    init(_ layer: RoomMix.Layer, group: Int, sharing previous: Clip?,
+         clock: RE2BGMSynthesizer.SceneClock? = nil, leadTiming: ShopTiming? = nil, automation: KendoAutomation? = nil) throws {
       let levels = layer.levels
       let notes: [SceneNote]
       let plan: RE2LoopPlan
@@ -31,15 +33,15 @@ struct SceneSet {
       } else {
         let file = try layer.file()
         var events = [SceneNote]()
-        let dry = try RE2BGMSynthesizer.renderLayer(file: file, loopCount: group == 3 ? (automation == nil ? 4 : 10) : 1,
-          levels: levels, kendo: group == 3, automation: automation) {
+        let dry = try RE2BGMSynthesizer.renderLayer(file: file, loopCount: group == 3 ? (automation == nil && clock == nil ? 4 : 10) : 1,
+          levels: levels, kendo: group == 3, clock: clock, layer: layer.channel, automation: automation) {
           events.append($0)
         }
         try automation?.validate(events)
         let seq = file.primarySequence
         let loop =
           group == 3
-          ? automation?.loop ?? KendoRepeats.loop
+          ? clock?.loop ?? automation?.loop ?? KendoRepeats.loop
           : RE2LoopPlan.markedRange(
             start: seq?.loopStartSeconds, end: seq?.loopEndSeconds,
             rate: 44100, frames: dry.left.count)
@@ -58,7 +60,7 @@ struct SceneSet {
       }
       // The 90 observed sequence-volume updates also affect held notes.
       if group == 3 {
-        if automation == nil { priorSends = previous?.priorSends ?? KendoCompetition.priorSends(notes) }
+        if automation == nil && clock == nil { priorSends = previous?.priorSends ?? KendoCompetition.priorSends(notes) }
         for volume in stride(from: 109, through: 20, by: -1) {
           for event in notes {
             fade.append(
@@ -79,12 +81,24 @@ struct SceneSet {
   var intro = -1
   var driverEvents = [KendoDriver.Attack]()
 
-  init(_ rooms: [RoomMix], automation: KendoAutomation? = nil) throws {
+  func replayTarget(_ room: Int, overlay: Bool, id: Int) -> SceneBus.Target {
+    .init(slot: cues[room][room].slot, overlay: room == 0 && overlay ? intro : -1,
+          replay: id, destination: cues[room][room + 1].slot)
+  }
+
+  enum Timing { case route, nominal, legacy }
+
+  init(_ rooms: [RoomMix], automation: KendoAutomation? = nil, timing: Timing = .route) throws {
     let maps = try JSONDecoder().decode([Map].self, from: Data(SceneEvidence.json.utf8))
     var slots = [String: Int]()
     for (r, id) in Self.rooms.enumerated() {
       guard var mix = rooms.first(where: { $0.id == id }) else {
         throw BGMParseError.missingSequence
+      }
+      var clock: RE2BGMSynthesizer.SceneClock?
+      if timing != .legacy && r < 2 && automation == nil
+        && ProcessInfo.processInfo.environment["RE2PLAY_KENDO_TRACE"] == nil {
+        clock = try SceneDriver.prepare(mix, street: r == 0, profile: timing == .nominal ? [:] : nil).clock
       }
       var row = [Cue]()
       for label in maps[r].labels {
@@ -108,7 +122,7 @@ struct SceneSet {
           slots[key] = clips.count
           clips.append(
             try Clip(mix.focus, group: group, sharing: clips.first { $0.group == group },
-                     leadTiming: automation?.lead, automation: group == 3 ? automation : nil))
+                     clock: group == 1 ? nil : clock, leadTiming: automation?.lead, automation: group == 3 ? automation : nil))
         }
         let strips = mix.focus.strips.filter { r == 1 ? $0.id == -1 : $0.id >= 0 }
         let levels = strips.map { ($0.id < 0 ? "Bank" : "P\($0.id)") + " \($0.volume)/\($0.pan)" }
@@ -120,7 +134,15 @@ struct SceneSet {
         mix.apply(-1)
         for i in mix.layers.indices { mix.layers[i].active = mix.layers[i].channel == 1 }
         intro = clips.count
-        clips.append(try Clip(mix.focus, group: 4, sharing: nil))
+        clips.append(try Clip(mix.focus, group: 4, sharing: nil, clock: clock))
+        if clock != nil {
+          let history = SceneReverb()
+          let words = DriverRoute.delayRuns.enumerated().flatMap {
+            Array(repeating: Int16($0.offset.isMultiple(of: 2) ? -1 : 0), count: $0.element)
+          }
+          guard history.seed(words, elapsed: 45) else { throw BGMParseError.missingSequence }
+          clips[intro].streetHistory = history
+        }
       }
     }
     if automation == nil, let path = ProcessInfo.processInfo.environment["RE2PLAY_KENDO_TRACE"],
@@ -191,6 +213,9 @@ final class SceneBus {
       if target.replay > 0 {
         for g in tracks.indices { stop(g) }
         elapsed = 0
+        if target.overlay >= 0, let history = clips[target.overlay].streetHistory {
+          effect.restore(history)
+        }
       }
       waitingForStreet = target.replay > 0 && clips[target.slot].group == 0
     }
@@ -387,10 +412,7 @@ final class ScenePlayer {
   func change(_ r: Int, _ cue: Int, overlay: Bool, playing: Bool, replay: Int = 0) throws {
     guard set.cues.indices.contains(r), set.cues[r].indices.contains(cue) else { return }
     if replay > 0 && r < 2 {
-      bus.select(
-        .init(
-          slot: set.cues[r][r].slot, overlay: r == 0 && overlay ? set.intro : -1,
-          replay: replay, destination: set.cues[r][r + 1].slot))
+      bus.select(set.replayTarget(r, overlay: overlay, id: replay))
     } else {
       bus.select(
         .init(

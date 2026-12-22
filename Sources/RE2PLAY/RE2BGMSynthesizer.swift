@@ -67,6 +67,9 @@ struct RE2BGMSynthesizer {
     struct SceneClock {
         var on = [Int: Int]()
         var off = [Int: Int]()
+        var loop: Range<Int>?
+        var sends = [Int: Bool]()
+        var pitch = [Int: Int]()
     }
 
     struct Level: Codable, Hashable {
@@ -78,7 +81,7 @@ struct RE2BGMSynthesizer {
     static func renderLayer(file: BGMFile, seqIndex: Int? = nil, loopCount: Int = 1,
                             pitchOffset: Double = 0, pitchModel: PitchModel = .study,
                             levels: [Int: Level]?, kendo: Bool = false, shop: Bool = false,
-                            clock: SceneClock? = nil, lead: ShopTiming? = nil,
+                            clock: SceneClock? = nil, layer: Int = 1, lead: ShopTiming? = nil,
                             automation: KendoAutomation? = nil, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
         try Task.checkCancellation()
         guard let index = file.index, let vab = file.vabs.first else {
@@ -264,7 +267,7 @@ struct RE2BGMSynthesizer {
                     }
                     let onset = frame(n.startTick)
                     let start: Int
-                    let calibrated = kendo && automation?.lead == nil
+                    let calibrated = kendo && clock == nil && automation?.lead == nil
                     let warmup = lead?.warmup ?? ShopPrelude.warmup
                     if shop {
                         guard let offset = (lead?.starts ?? ShopPrelude.starts)[n.startTick] else { continue }
@@ -285,14 +288,14 @@ struct RE2BGMSynthesizer {
                         off = clock?.off[end] ?? automation?.releases[end] ?? (end * 735 + releaseDelta)
                     }
                     let held = kendo && onset == 5 && (n.note == 76 || n.note == 77)
-                    let repeatRange = automation?.loop ?? (loopCount == 4 ? KendoRepeats.loop : KendoClock.loop)
+                    let repeatRange = clock?.loop ?? automation?.loop ?? (loopCount == 4 ? KendoRepeats.loop : KendoClock.loop)
                     let loop = held ? (repeatRange.lowerBound - start)..<(repeatRange.upperBound - start) : nil
                     // A held or releasing voice can receive bends beyond its SEQ note-off.
                     var changes = [(Int, Int)]()
                     for event in bendHistory[n.channel] ?? [] where event.tick > n.startTick {
                         let time = frame(event.tick)
                         let id = time * 100 + n.note
-                        let correction = automation?.pitch[id] ?? (calibrated ? KendoClock.pitch[id] ?? KendoRepeats.pitch[id] : nil)
+                        let correction = clock?.pitch[id] ?? automation?.pitch[id] ?? (calibrated ? KendoClock.pitch[id] ?? KendoRepeats.pitch[id] : nil)
                         if event.tick <= n.endTick || correction != nil {
                             changes.append((time * 735 + (correction ?? 0) - start, word(event.val)))
                         }
@@ -306,8 +309,9 @@ struct RE2BGMSynthesizer {
                     let id = onset * 100 + n.note
                     let scheduledDry = try automation?.isDry(onset, n.program, n.note) ?? false
                     let dryStart = scheduledDry || (calibrated && (KendoClock.dry.contains(id) || KendoRepeats.dry.contains(id)))
-                    let send = tone.reverb && !dryStart
+                    let requested = tone.reverb && !dryStart
                         && !(shop && n.startTick == 3 && n.note == 43 && lead?.firstWet != true)
+                    let send = clock?.sends[SceneDriver.identity(onset, layer, n.program, n.note)] ?? requested
                     scene(SceneNote(start: start, program: n.program, key: n.note, pitch: pitch,
                                     velocity: n.velocity * n.volume / 127, toneVolume: tone.volume,
                                     tonePan: tone.pan, channelPan: n.pan, samples: live.samples,

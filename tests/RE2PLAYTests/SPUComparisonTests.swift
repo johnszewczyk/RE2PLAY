@@ -14,7 +14,7 @@ final class SPUComparisonTests: XCTestCase {
       URL(fileURLWithPath: path).appendingPathComponent($0 + ".BGM")
     }
     let rooms = RoomCatalog.shared.build(files: files, recordings: [])
-    let set = try SceneSet(rooms)
+    let set = try SceneSet(rooms, timing: .legacy)
     for (r, route, frames) in [(0, "city", 860), (1, "kendo", 1050)] {
       let bus = SceneBus(set.clips)
       let slot = set.cues[r][2].slot

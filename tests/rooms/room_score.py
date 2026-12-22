@@ -81,6 +81,33 @@ def updates(work):
         previous = mask
 
 
+def driver_reference(work, street):
+    """Project an independent CPU run into the same units as the Swift test."""
+
+    rows = list(updates(work))
+    first, command, offset = (3, 0, 2204) if street else (480, 475, 3675)
+    origin = rows[first][1][0x188][0] // 1536 * 2 - offset
+    result = []
+    for n, regs, starts, owners, mask in rows[first:]:
+        frame = n - command
+        release = (regs[0x18C][0] + 3) // 768 - 1 - origin
+        result.append(f"off {frame} {release}\n")
+        chord = False
+        for slot, (handle, _, program, key) in owners.items():
+            if handle > 1:
+                continue
+            if slot in starts:
+                chord = True
+                identity = ((frame * 2 + handle) * 128 + program) * 128 + key
+                result.append(f"send {identity} {(mask >> slot) & 1} {slot}\n")
+            elif slot * 16 + 4 in regs:
+                pitch = (regs[slot * 16 + 4][0] + 3) // 768 - 1 - origin
+                result.append(f"bend {frame * 100 + key} {pitch - frame * 735}\n")
+        if chord:
+            result.append(f"on {frame} {regs[0x188][0] // 1536 * 2 - origin}\n")
+    return "".join(result)
+
+
 def project(work, state, stop=7920):
     rows = list(updates(work))
     if len(rows) != stop:
@@ -142,6 +169,7 @@ def capture(k, destination, replay):
     shutil.copyfile(work / "cpu.txt", destination / "cpu.txt")
     schedule(destination, clock[1], first=1)
     (destination / "room.txt").write_text(project(work, state))
+    (destination / "reference.plan").write_text(driver_reference(work, street=False))
 
 
 def layers(work, handles, cycle):
@@ -191,6 +219,7 @@ def street(k, destination, replay):
     work = k / "kendo-layers"
     score = layers(work, {(0, 5), (1, 6)}, clock[0])
     (destination / "street.txt").write_text(score)
+    (destination / "reference.plan").write_text(driver_reference(work, street=True))
     from analyze_re2_retail_audio_checkpoint import decode_spu
 
     _, ram, _ = decode_spu(state.read_bytes())

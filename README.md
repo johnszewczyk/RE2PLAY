@@ -21,7 +21,7 @@ On macOS 13 or later with Swift 5.9 or newer, run these commands in the project 
 open "$HOME/Applications/RE2PLAY.app"
 ```
 
-The player uses PC data. PlayStation emulator captures help check the sound. Live Scenes covers the three opening rooms and leaves out dialogue and sound effects.
+The player uses PC data. PlayStation emulator captures help [check the sound](docs/native-driver.md). Playback needs no emulator. Live Scenes covers the three opening rooms and leaves out dialogue and sound effects.
 
 [Room Mixer](docs/room-mixer.md) · [Live Scenes](docs/live-scenes.md) · [Audio comparisons](docs/spu.md) · [Build and test notes](docs/audio-pipeline.md)
 

@@ -1,5 +1,7 @@
 # Two rooms from single checkpoints
 
+The [native driver](native-driver.md) brings these two reference results to normal Live Scenes playback in 1.0.23. This page documents the independent offline check.
+
 RE2PLAY 1.0.22 can reproduce Kendo’s SUB_00 from the v28 frame 1200
 room state without the four-loop calibration. A separate street test
 reproduces MAIN0B and SUB_01 together. Each test starts from its own
@@ -83,7 +85,7 @@ parity, retaining the 9,248 signed delay words. Of those, 4,888 were
 −1 and the rest zero. Starting the mixer empty at the score origin
 left a peak error of 27. Restoring the delay words and advancing the
 effect for the 45 samples between restore and score origin reproduces
-all 14.4 seconds. This two-layer experiment is in the test harness.
+all 14.4 seconds. The test harness checks this independently of the player.
 
 ## Soundtrack coverage
 
@@ -112,9 +114,9 @@ RE2PLAY_ROOM_DIR="$work/shop" RE2PLAY_STREET_DIR="$work/street" \
 python3 -B tests/rooms/spu_exact.py --street "$work/street"
 ```
 
-To hear the Kendo run, quit RE2PLAY and launch the installed executable
+To override the native driver for comparison, quit RE2PLAY and launch the installed executable
 with the generated file. Choose Full Studio → Room Mixer → R101-41C0 →
-Live Scenes → Replay trace. Normal launch retains the earlier approximation.
+Live Scenes → Replay trace. Normal launch needs no file.
 
 ```sh
 RE2PLAY_KENDO_AUTOMATION="$work/shop/room.txt" \

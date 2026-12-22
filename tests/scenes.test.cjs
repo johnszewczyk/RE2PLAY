@@ -52,14 +52,19 @@ function element() {
     replaceChildren(...nodes){this.children=nodes}
   };
 }
-let frame,now=0;
+let frame,now=0,replay;
 const changes=[];
 const ctx={
   window:{},document:{getElementById:id=>elements[id]??=element(),createElement:element},
   performance:{now:()=>now},
   requestAnimationFrame:fn=>{frame=fn;return 1},
   cancelAnimationFrame:()=>{frame=null},
-  send:(action,data)=>{if(action==='sceneChange'&&data.playing) changes.push([data.room,data.cue]);}
+  send:(action,data)=>{
+    if(action==='sceneChange') {
+      replay=data.replay;
+      if(data.playing) changes.push([data.room,data.cue]);
+    }
+  }
 };
 vm.runInNewContext(web.split('<script>')[1].split('</script>')[0].replace('\\#(SceneEvidence.json)',JSON.stringify(maps)),ctx);
 ctx.window.openScenes('R100-0B01');
@@ -89,6 +94,8 @@ for (const [room,delay,after,beforeText,afterText] of [
   elements.sceneRooms.children[room].onclick();
   ctx.window.sceneReady(maps.map(m=>m.labels.map((_,i)=>({levels:String(i)}))),0.8);
   elements.sceneTrace.onclick();
+  const playingID=replay;
+  assert.ok(playingID>0);
   frame(now+=delay*1000/60);
   assert.equal(elements.sceneLevels.textContent,beforeText);
   assert.equal(elements.sceneCuts.children.length,maps[room].areas.length);
@@ -99,5 +106,11 @@ for (const [room,delay,after,beforeText,afterText] of [
   assert.equal(elements.sceneLevels.textContent,afterText);
   frame(now+=30000);
   assert.equal(elements.sceneTrace.textContent,'Replay trace');
+  assert.equal(replay,playingID);
+  elements.scenePlay.onclick();
+  elements.scenePlay.onclick();
+  assert.equal(replay,playingID);
+  elements.sceneCuts.children[0].onclick();
+  assert.equal(replay,0);
   assert.equal(frame,null);
 }

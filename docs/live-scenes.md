@@ -5,6 +5,7 @@ or **R102-00FF**. Click **Live Scenes** to stop normal playback and prepare
 the three rooms. This requires verified MAIN0B, SUB_01, MAIN01, SUB_00 and
 MAIN00 files. The scene player uses its own [SPU mix](spu.md) and volume control.
 Closing it stops audio and leaves the static mixes intact.
+The [native sound driver](native-driver.md) reproduces the reference street and gun shop music without running an emulator. The music continues after the last camera change.
 
 - **Replay trace** in 100 or 101 follows the [measured street and gun shop transitions](window-trace.md).
 - **Start tour** plays the opening route from the street. Pause freezes
