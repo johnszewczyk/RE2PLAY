@@ -1,6 +1,6 @@
 # How close does Live Scenes sound?
 
-In 1.0.23 the [native driver](native-driver.md) matches the reference music in both rooms during Replay trace. Its timing still uses route-specific CPU measurements.
+In 1.0.24 the [native driver](native-driver.md) matches the reference music in both rooms during Replay trace. The [interrupt clock](interrupt-clock.md) uses route-specific instruction counts.
 
 The [single-state study](room-score.md) removes the four-loop Kendo calibration and checks a second room with two music layers.
 

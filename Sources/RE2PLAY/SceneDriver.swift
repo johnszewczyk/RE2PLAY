@@ -8,7 +8,6 @@ struct SceneDriver {
     var clock = RE2BGMSynthesizer.SceneClock()
     var entry = [Int: Int]()
     var owners = [Int: Int]()
-    var releaseFrames = Set<Int>()
   }
 
   private struct Request {
@@ -29,12 +28,12 @@ struct SceneDriver {
     ((frame * 2 + layer) * 128 + program) * 128 + key
   }
 
-  static func prepare(_ mix: RoomMix, street: Bool, profile: [Int: Int]?) throws -> Plan {
+  static func prepare(_ mix: RoomMix, street: Bool) throws -> Plan {
     let first = street ? 3 : 480
     let last = street ? 865 : 7920
     let command = street ? 0 : 475
     let origin = street ? 2204 : 3675
-    var releases = Set<Int>()
+    let ticks = try InterruptClock.run(street: street)
     var requests = [[Request]](repeating: [], count: last)
     var bends = [Set<Int>](repeating: [], count: last)
     // Run the PC score once on the nominal grid. Only lifetimes and
@@ -49,10 +48,6 @@ struct SceneDriver {
           guard n < 1440 else { return }
           for update in stride(from: n, to: last, by: 720) { apply(update) }
         } else { apply(n) }
-      }
-      for event in seq.events where event.kind == .noteOff {
-        let sec = Double(event.tick) / Double(seq.resolution) * Double(seq.tempo) / 1_000_000
-        repeatEvent(Int(ceil(sec * 60 - 1e-9)) + 1) { releases.insert($0 - command) }
       }
       if !street {
         var programs = [Int: Int]()
@@ -102,10 +97,10 @@ struct SceneDriver {
       }
     }
     var mask = street ? 0x37df7e : 0xf71b4
-    var serial = 0, priorStarts = 0, motor = false, shock = -1000
+    var serial = 0, priorStarts = 0
     var history = [Int](repeating: 0, count: 16)
     var result = Plan()
-    let offsets = profile ?? (street ? DriverRoute.streetIRQ : DriverRoute.shopIRQ)
+    var epoch = 0
     for n in first..<last {
       if n % 128 == 0 { try Task.checkCancellation() }
       let frame = n - command
@@ -117,7 +112,7 @@ struct SceneDriver {
       var chord = [(Int, Int)]()
       for request in requests[n] {
         // Bank 4 uses the reserved pair beyond the 22-slot sweep.
-        if request.key >= 4000 { shock = n; continue }
+        if request.key >= 4000 { continue }
         let free = slots.firstIndex { $0.freeAt <= n }
         let victim = free ?? slots.indices.filter { slots[$0].priority <= request.priority }.min {
           let a = slots[$0], b = slots[$1]
@@ -141,19 +136,12 @@ struct SceneDriver {
       for v in slots.indices where starts & (1 << v) == 0 && bends[n].contains(slots[v].program) {
         pitch |= 1 << v
       }
-      let old = motor
-      // The two controller motors overlap in five pulses per bank-4 hit.
-      switch n - shock {
-      case 0, 66, 116, 142, 180: motor = true
-      case 60, 78, 136, 154, 188: motor = false
-      default: break
-      }
-      let nominal = (street ? -15024 : -8695 + n % 2) + (motor ? 73 : 0) - (old ? 20 : 0)
-      let entry = nominal + (offsets[n] ?? 0)
-      result.entry[n] = entry
       let work = 5428 - 21 * live.nonzeroBitCount + 20 * (22 - occupied.nonzeroBitCount)
         + 779 * pitch.nonzeroBitCount + 1046 * requests[n].count
-      let cycle = (n - first) * 263 * 2146 + entry + work
+      let flush = ticks[n].driver + work
+      if n == first { epoch = flush / 1536 * 1536 }
+      let cycle = flush - epoch
+      result.entry[n] = ticks[n].driver - epoch - (n - first) * InterruptClock.period
       func service(_ c: Int) -> Int { origin + (c + 3) / 768 - 1 }
       result.clock.off[frame] = service(cycle - 87)
       if !chord.isEmpty {
@@ -181,7 +169,6 @@ struct SceneDriver {
       let start = f * 735 + delta
       result.clock.loop = start..<(start + KendoDriver.bodyCycles / 768)
     }
-    result.releaseFrames = releases
     return result
   }
 

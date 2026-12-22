@@ -1,9 +1,11 @@
 # Live Scenes sound driver
 
-In RE2PLAY 1.0.23 choose **Full Studio → Room Mixer → Live Scenes → Replay trace**.
+In RE2PLAY 1.0.24 choose **Full Studio → Room Mixer → Live Scenes → Replay trace**.
 Use R100-0B01 with **Include SUB_01** checked, or R101-41C0 for Kendo.
 The player prepares both scores from your PC files. No emulator, save
 state, exported schedule or special launch command is needed.
+
+The [interrupt clock](interrupt-clock.md) computes driver entry from untimed work recorded for these two game routes.
 
 ## What matched
 
@@ -42,8 +44,8 @@ audio mix. Simultaneous requests retain their order.
 The sweep tracks 22 ordinary slots. A voice can fall silent before the
 driver reclaims its slot. The occupancy test uses current and previous
 starts and a rolling 16-entry activity mask with one position skipped.
-The reserved bank-4 effects cost time outside that sweep. They also
-trigger five overlapping controller vibration pulses.
+The reserved bank-4 effects cost time outside that sweep. The recorded
+CPU work includes the controller vibration paths.
 
 For these two routes the modeled flush takes 5,428 cycles minus 21 per
 live voice, plus 20 per idle slot, 779 per continuing pitch write and
@@ -66,12 +68,14 @@ two specific runs. Street delay memory is encoded as alternating runs
 of −1 and zero, advanced 45 samples. The shop keeps the existing
 [MAIN01 lead-in](shop-phase.md), including its timed starts and mutes.
 Initial slot lifetimes, send masks, effect durations, tail rules and
-the nominal interrupt phases are specific to these scenes.
+the CPU workloads are specific to these scenes.
 
 Effect requests are stored as update and bank/program/key pairs. The
 street, shop opening and reserved effects come from game allocations.
 The later 426 ordinary shop effects come from the [actor simulation](kendo-vblank.md).
 The player does not run the game's AI or firmware.
+
+## Earlier phase model (1.0.23)
 
 A fixed entry phase with parity and vibration adjustments still misses
 sample boundaries. These are comparisons with that phase alone, keeping
@@ -88,12 +92,10 @@ The phase error changes three street attack groups and five shop groups,
 seven and eight send decisions, and 47 shop pitch writes. A one-sample
 bend error can shift a sustained voice for many seconds.
 
-The shipped profile keeps **12 street and 52 shop entry corrections**
-in CPU cycles. They are measured at 0x8007D720 before the sound driver
-flush. The selection test keeps an update only if it changes a music
-attack, relevant release, pitch write or send. It never fits to audio.
-Runtime playback is independent of Redux. Predicting all interrupt
-delays from the room state alone remains open.
+Version 1.0.23 kept 12 street and 52 shop corrections to the nominal
+entry phase. Version 1.0.24 removes both tables and the nominal phase
+calculation. See the [interrupt study](interrupt-clock.md) for the
+remaining dependency on the original execution paths.
 
 ## Reproduce
 
@@ -105,7 +107,7 @@ swift test -c release --filter NativeDriverTests/testNormalPlayback
 node tests/scenes.test.cjs
 ```
 
-To audit the phase corrections, use the [private replay prerequisites](kendo-vblank.md#reproduce-locally).
+To validate driver entry against a separate capture, use the [private replay prerequisites](kendo-vblank.md#reproduce-locally).
 Keep all generated data outside the repository.
 
 ```sh
@@ -114,9 +116,9 @@ RE2PLAY_PHASE_DIR="$work/phase" python3 -B tests/rooms/capture.py
 RE2PLAY_PHASE_DIR="$work/phase" swift test -c release --filter NativeDriverTests
 ```
 
-The optional test compares the regenerated corrections with the shipped
-tables. It writes entry differences (.irq), full predictions (.plan)
-and both sets of stereo renders (.s16) in the private phase directory.
+The optional test compares all predicted driver entries with the separate
+capture. It writes full predictions (.plan) and stereo renders (.s16) in
+the private phase directory.
 
 For a separate check of every modeled service boundary and voice,
 generate the two [single-state runs](room-score.md#reproduction) in

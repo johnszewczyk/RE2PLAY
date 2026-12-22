@@ -263,6 +263,11 @@ if __name__ == "__main__":
 
             capture(k, Path(os.environ["RE2PLAY_EXACT_DIR"]), replay)
             sys.exit(0)
+        if os.environ.get("RE2PLAY_WORK_DIR"):
+            from interrupt import capture
+
+            capture(k, Path(os.environ["RE2PLAY_WORK_DIR"]), replay)
+            sys.exit(0)
         if os.environ.get("RE2PLAY_PHASE_DIR"):
             from native_driver import capture
 

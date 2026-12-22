@@ -62,21 +62,23 @@ listener=PCSX.Events.createEventListener('GPU::Vsync',function()
  end
  if (experiment=="driver-room" and n==981) or (experiment=="street-room" and n==535) then
   save("room.pb",tostring(PCSX.createSaveState()))
- elseif experiment=="driver-cpu" or experiment=="driver-score" then
+ elseif experiment=="driver-cpu" or experiment=="driver-score" or experiment=="driver-work" then
   -- Stream untimed instructions. The clock persists across all batches.
   if n==0 then
    if experiment=="driver-cpu" then n=981 end
    ffi.cdef[[int beginScore(); int beginClock(double,double,unsigned,unsigned);
-             int countOps(const void*,int);]]
+             int countOps(const void*,int); int beginWork(unsigned,unsigned); int addWork(const void*,int);]]
    cpu=ffi.load("../vblank.dylib")
    local args={}
    for v in os.getenv("CPU_CLOCK"):gmatch("%d+") do args[#args+1]=tonumber(v) end
-   assert(cpu.beginClock(unpack(args))==1)
+   if experiment=="driver-work" then assert(cpu.beginWork(args[3],args[4])==1)
+   else assert(cpu.beginClock(unpack(args))==1) end
    if experiment=="driver-score" then assert(cpu.beginScore()==1) end
    PCSX.CPU.Trace.enable()
   else
    local ops,count=PCSX.CPU.Trace.read()
-   if count==0 or cpu.countOps(ops,count)~=1 then
+   local process=experiment=="driver-work" and cpu.addWork or cpu.countOps
+   if count==0 or process(ops,count)~=1 then
     listener:remove(); f:close(); PCSX.quit(1); return
    end
    PCSX.CPU.Trace.clear()

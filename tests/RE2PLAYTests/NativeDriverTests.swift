@@ -23,55 +23,31 @@ final class NativeDriverTests: XCTestCase {
     for street in [true, false] {
       let name = street ? "street" : "shop"
       let mix = try XCTUnwrap(rooms.first { $0.id == SceneSet.rooms[street ? 0 : 1] })
-      let raw = try SceneDriver.prepare(mix, street: street, profile: [:])
+      let full = try SceneDriver.prepare(mix, street: street)
       let text = try String(contentsOf: root.appendingPathComponent(name + ".txt"))
       let entries = try text.split(separator: "\n").map { try XCTUnwrap(Int($0)) }
-      XCTAssertEqual(entries.count, raw.entry.count)
-      var diff = [Int: Int]()
+      XCTAssertEqual(entries.count, full.entry.count)
       for (i, entry) in entries.enumerated() {
         let n = i + (street ? 3 : 480)
-        diff[n] = entry - (try XCTUnwrap(raw.entry[n]))
+        XCTAssertEqual(full.entry[n], entry, "Driver entry at update \(n)")
       }
-      let full = try SceneDriver.prepare(mix, street: street, profile: diff)
-      let a = raw.clock, b = full.clock
-      var needed = Set<Int>()
+      let b = full.clock
       var report = ""
-      for (kind, x, y, scale) in [("on", a.on, b.on, 1), ("off", a.off, b.off, 1),
-                                   ("bend", a.pitch, b.pitch, 100)] {
-        let changed = y.keys.filter { x[$0] != y[$0] && (kind != "off" || raw.releaseFrames.contains($0)) }
-        print(name, kind, y.count, changed.count)
-        needed.formUnion(changed.map { $0 / scale })
+      for (kind, y) in [("on", b.on), ("off", b.off), ("bend", b.pitch)] {
         for key in y.keys.sorted() { report += "\(kind) \(key) \(y[key]!)\n" }
       }
-      let changed = b.sends.keys.filter { a.sends[$0] != b.sends[$0] }
-      print(name, "sends", b.sends.count, changed.count)
-      needed.formUnion(changed.map { $0 / 32768 })
       for key in b.sends.keys.sorted() {
         report += "send \(key) \(b.sends[key]! ? 1 : 0) \(full.owners[key]!)\n"
       }
-      let keys = needed.sorted().map { $0 + (street ? 0 : 475) }
-      XCTAssertEqual(diff.filter { keys.contains($0.key) }, street ? DriverRoute.streetIRQ : DriverRoute.shopIRQ)
-      let pairs = keys.map { "\($0): \(diff[$0]!)" }.joined(separator: ", ")
-      try pairs.write(to: root.appendingPathComponent(name + ".irq"), atomically: true, encoding: .utf8)
       try report.write(to: root.appendingPathComponent(name + ".plan"), atomically: true, encoding: .utf8)
     }
   }
 
   func testNormalPlayback() throws {
-    try render(.route)
-    if ProcessInfo.processInfo.environment["RE2PLAY_PHASE_DIR"] != nil {
-      try render(.nominal)
-    }
-  }
-
-  private func render(_ timing: SceneSet.Timing) throws {
-    let rooms = try rooms()
-    let set = try timing == .route ? SceneSet(rooms) : SceneSet(rooms, timing: timing)
+    let set = try SceneSet(rooms())
     let shop = set.cues[1][2].slot
     XCTAssertEqual(set.clips[shop].notes.count, 534)
-    if timing == .route {
-      XCTAssertEqual(set.clips[shop].notes.filter { !$0.reverb }.count, 42)
-    }
+    XCTAssertEqual(set.clips[shop].notes.filter { !$0.reverb }.count, 42)
     let cases = [
       ("street", 0, 635040, "5151603fe5c6c38d6b1ec083bf20a100961d997a0b5942f402065c10ab5336b3"),
       ("shop", 352800, 5820406, "eaf58f8f6fbc0040c7db8ddf67201ff4f343d7e19f56c5dd0bc6dc2a3c7bd220"),
@@ -106,9 +82,9 @@ final class NativeDriverTests: XCTestCase {
       }
       let data = pcm.withUnsafeBytes { Data($0) }
       let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-      if timing == .route { XCTAssertEqual(hash, expected, name) }
+      XCTAssertEqual(hash, expected, name)
       if let path = ProcessInfo.processInfo.environment["RE2PLAY_PHASE_DIR"] {
-        let file = URL(fileURLWithPath: path).appendingPathComponent("\(timing)-\(name).s16")
+        let file = URL(fileURLWithPath: path).appendingPathComponent("route-\(name).s16")
         try data.write(to: file)
       }
     }

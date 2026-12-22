@@ -9,7 +9,7 @@ return function(bp, frame, h, f)
   end))
  end
  local shop=os.getenv("SHOP_LOG")
- if shop=="driver-room" or shop=="street-room" then return end
+ if shop=="driver-room" or shop=="street-room" or shop=="driver-work" then return end
  if shop=="driver-profile" then
   hook(0x7d720,function(_,n,c) f:write(string.format("J %d %d\n",n,c)) end)
   return

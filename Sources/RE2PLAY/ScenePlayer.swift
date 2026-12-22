@@ -86,7 +86,7 @@ struct SceneSet {
           replay: id, destination: cues[room][room + 1].slot)
   }
 
-  enum Timing { case route, nominal, legacy }
+  enum Timing { case route, legacy }
 
   init(_ rooms: [RoomMix], automation: KendoAutomation? = nil, timing: Timing = .route) throws {
     let maps = try JSONDecoder().decode([Map].self, from: Data(SceneEvidence.json.utf8))
@@ -98,7 +98,7 @@ struct SceneSet {
       var clock: RE2BGMSynthesizer.SceneClock?
       if timing != .legacy && r < 2 && automation == nil
         && ProcessInfo.processInfo.environment["RE2PLAY_KENDO_TRACE"] == nil {
-        clock = try SceneDriver.prepare(mix, street: r == 0, profile: timing == .nominal ? [:] : nil).clock
+        clock = try SceneDriver.prepare(mix, street: r == 0).clock
       }
       var row = [Cue]()
       for label in maps[r].labels {
