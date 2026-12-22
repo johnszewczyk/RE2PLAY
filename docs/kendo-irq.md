@@ -1,5 +1,8 @@
 # Kendo’s shop interrupt timing
 
+The [full checkpoint experiment](kendo-vblank.md) now reproduces these
+results without supplying measured interrupt times.
+
 On the health-assisted SLUS_007.48 route, the driver model predicts
 **all 294 key-on cycles and all 26 dry starts** in bodies 5–10 when
 given the first game interrupt dispatch time per update. That capture

@@ -86,7 +86,11 @@ def analyze(folder, out):
 
 
 def verify_stop(path, control, end=7950):
-    health = {a[0]: (a[1], a[3]) for kind, a in events(path) if kind == "H"}
+    health = {}
+    for line in path.read_text().splitlines():
+        if line.startswith("H "):
+            n, hp, _, sequence = map(int, line.split()[1:])
+            health[n] = hp, sequence
     if control:
         commands = [
             int(line.split()[3], 16)

@@ -44,17 +44,20 @@ final class SPUComparisonTests: XCTestCase {
       if r == 1 {
         var estimates = [KendoDriver.Attack]()
         var dispatched = [KendoScheduler.Event]()
-        if let folder = env["RE2PLAY_ACTOR_DIR"] {
+        if let folder = env["RE2PLAY_CPU_DIR"] ?? env["RE2PLAY_ACTOR_DIR"] {
           let root = URL(fileURLWithPath: folder)
           let notes = set.clips[slot].notes
-          let hasIRQ = FileManager.default.fileExists(atPath: root.appendingPathComponent("irq.txt").path)
-          let irq = hasIRQ ? try pairs(root, "irq.txt") : []
-          if hasIRQ && irq.isEmpty { return XCTFail("Empty interrupt capture") }
+          let cpu = env["RE2PLAY_CPU_DIR"] != nil
+          let mode = cpu ? "cpu" : "irq"
+          let file = cpu ? "cpu-clock.txt" : "irq.txt"
+          let timed = cpu || FileManager.default.fileExists(atPath: root.appendingPathComponent(file).path)
+          let dispatch = timed ? try pairs(root, file) : []
+          if timed && dispatch.isEmpty { return XCTFail("Empty dispatch series") }
           let events = try KendoScheduler.predict(
             notes: notes, effects: pairs(root, "actors-fx.txt"), motors: pairs(root, "motors.txt"),
-            irq: irq)
-          for name in irq.isEmpty ? ["actors"] : ["actors", "irq"] {
-            let attacks = try actorReplay(events, notes: notes, output: dir, irq: name == "irq")
+            dispatch: dispatch, firstUpdate: cpu ? 982 : 480)
+          for name in timed ? ["actors", mode] : ["actors"] {
+            let attacks = try actorReplay(events, notes: notes, output: dir, name: name)
             if name == "actors" { estimates = attacks } else { dispatched = events }
             let predicted = SceneBus(set.clips, observed: attacks)
             predicted.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
@@ -185,17 +188,17 @@ final class SPUComparisonTests: XCTestCase {
 
   // Export an optional predicted replay without opening the comparison log.
   private func actorReplay(
-    _ events: [KendoScheduler.Event], notes: [SceneNote], output: URL, irq: Bool
+    _ events: [KendoScheduler.Event], notes: [SceneNote], output: URL, name: String
   ) throws -> [KendoDriver.Attack] {
     var text = ""
     for (i, event) in events.enumerated() {
-      let cycle = irq ? try XCTUnwrap(event.dispatched) : event.estimated
+      let cycle = name == "actors" ? event.estimated : try XCTUnwrap(event.dispatched)
       let note = notes[KendoDriver.firstNote + i % KendoDriver.bodyNotes]
       // Column five is reserved for a snapshot result. None was used.
       text += "\(cycle) \(cycle + 130) \(event.previous ? 1 : 0) 1 -1 \(note.program) \(note.key)\n"
     }
     let attacks = try KendoDriver.read(text, notes: notes)
-    let file = irq ? "irq-predicted.txt" : "predicted.txt"
+    let file = name == "actors" ? "predicted.txt" : name + "-predicted.txt"
     try text.write(to: output.appendingPathComponent(file), atomically: true, encoding: .utf8)
     return attacks
   }

@@ -9,6 +9,36 @@ return function(bp, frame, h, f)
   end))
  end
  local shop=os.getenv("SHOP_LOG")
+ if shop=="driver-room" then return end
+ if shop=="driver-vector" then
+  -- Separate validation pass only. Take the first exception and dispatch.
+  local vector,dispatch=-1,-1
+  hook(0x80,function(_,n,c)
+   if n>=982 and vector~=n then
+    vector=n
+    f:write(string.format("P %d %d %x\n",n,c,PCSX.getRegisters().CP0.r[14]))
+   end
+  end)
+  hook(0x862f8,function(_,n,c)
+   if n>=982 and dispatch~=n then
+    dispatch=n
+    f:write(string.format("I %d %d\n",n,c))
+   end
+  end)
+  return
+ end
+ if shop=="driver-cpu" then
+  -- Extract the actor seed from the resumed machine without sampling its clock.
+  table.insert(bp,PCSX.addBreakpoint(0x8005c5e4,'Exec',4,'seed',function()
+   if frame()==982 then
+    local file=assert(io.open("shop.ram","wb"))
+    assert(file:write(require('ffi').string(PCSX.getMemPtr(),0x200000)))
+    assert(file:close())
+   end
+   return true
+  end))
+  return
+ end
  if shop=="shop-seed" or shop=="driver-assist" or shop=="driver-irq" then
   -- One initial room state before the first zombie disengages.
   hook(0x5c5e4,function(_,n)

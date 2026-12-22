@@ -70,7 +70,8 @@ struct KendoScheduler {
   }
 
   static func predict(
-    notes: [SceneNote], effects: [(Int, Int)], motors: [(Int, Int)], irq: [(Int, Int)]
+    notes: [SceneNote], effects: [(Int, Int)], motors: [(Int, Int)],
+    dispatch: [(Int, Int)], firstUpdate: Int
   ) throws -> [Event] {
     let invalid = CocoaError(.fileReadCorruptFile)
     guard notes.count >= KendoDriver.firstNote + KendoDriver.bodyNotes,
@@ -78,14 +79,18 @@ struct KendoScheduler {
       effects.map({ $0.0 }) == effects.map({ $0.0 }).sorted(),
       motors.map({ $0.0 }) == Array(stride(from: 982, to: 7918, by: 2)),
       motors.allSatisfy({ (0...1).contains($0.1) }),
-      irq.isEmpty || (irq.map({ $0.0 }) == Array(480..<7920)
-        && irq.allSatisfy({ (0...Int.max / 2).contains($0.1) })
-        && zip(irq, irq.dropFirst()).allSatisfy({ $0.1 < $1.1 }))
+      firstUpdate == 480 || firstUpdate == 982,
+      dispatch.isEmpty || (dispatch.map({ $0.0 }) == Array(firstUpdate..<7920)
+        && dispatch.allSatisfy({ (0...Int.max / 2).contains($0.1) })
+        && zip(dispatch, dispatch.dropFirst()).allSatisfy({ $0.1 < $1.1 }))
     else { throw invalid }
     // At 480 the intro has four starts, eleven nonzero envelopes and
     // seven clear slots. IRQ dispatch to driver entry takes 502 cycles.
     let initial = work(live: 11, clear: 7, pitch: 0, starts: 4)
-    let epoch = ((irq.first?.1 ?? 0) + 502 + initial) / 1536 * 1536
+    // The machine run begins after the intro. Project its first computed
+    // dispatch back to update 480 before rounding to a service boundary.
+    let intro = (dispatch.first?.1 ?? 0) - (firstUpdate - 480) * period
+    let epoch = (intro + 502 + initial) / 1536 * 1536
     func motor(_ n: Int) -> Bool { motors[(n - 3 - 982) / 2].1 == 1 }
     var pool = KendoCompetition()
     var scan = Self()
@@ -129,7 +134,7 @@ struct KendoScheduler {
         // Typical entry phase by parity from the first four bodies.
         let entry = (n - 480) * period - 8695 + n % 2
           + motorDelay(active: motor(n), previous: motor(n - 1))
-        let fromIRQ = irq.isEmpty ? nil : irq[n - 480].1 - epoch + 502 + work
+        let fromIRQ = dispatch.isEmpty ? nil : dispatch[n - firstUpdate].1 - epoch + 502 + work
         for owner in chord {
           events.append(Event(owner: owner.slot, previous: owner.previous,
                               estimated: entry + work, dispatched: fromIRQ))

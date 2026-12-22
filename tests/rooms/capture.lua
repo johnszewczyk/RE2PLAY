@@ -15,6 +15,7 @@ local events=assert(loadfile('events.lua'))()
 local listener
 local bp={}
 local experiment=os.getenv("SHOP_LOG") or ""
+local cpu
 local snapshots={}
 for tick in string.gmatch(os.getenv('KENDO_SNAPSHOTS') or '', '%d+') do snapshots[tonumber(tick)]=true end
 listener=PCSX.Events.createEventListener('GPU::Vsync',function()
@@ -54,6 +55,28 @@ listener=PCSX.Events.createEventListener('GPU::Vsync',function()
      return true
     end))
    end
+  end
+ end
+ if experiment=="driver-vector" and n>=982 and n<7920 then
+  f:write(string.format("V %d %d %x\n",n,tonumber(PCSX.getCPUCycles()),PCSX.getRegisters().pc))
+ end
+ if experiment=="driver-room" and n==981 then
+  save("room.pb",tostring(PCSX.createSaveState()))
+ elseif experiment=="driver-cpu" then
+  -- Stream untimed instructions. The clock persists across all batches.
+  if n==0 then
+   n=981
+   ffi.cdef[[int beginClock(double,double,unsigned,unsigned);
+             int countOps(const void*,int);]]
+   cpu=ffi.load("../vblank.dylib")
+   local args={}
+   for v in os.getenv("CPU_CLOCK"):gmatch("%d+") do args[#args+1]=tonumber(v) end
+   assert(cpu.beginClock(unpack(args))==1)
+   PCSX.CPU.Trace.enable()
+  else
+   local ops,count=PCSX.CPU.Trace.read()
+   assert(count>0 and cpu.countOps(ops,count)==1,"CPU accounting diverged")
+   PCSX.CPU.Trace.clear()
   end
  end
  if events[n] then

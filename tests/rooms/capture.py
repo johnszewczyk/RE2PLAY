@@ -28,11 +28,23 @@ def verify(path, digest):
     return path
 
 
-def replay(k, name, branch, frame, limit, buttons, mode="trace", shop=None):
+def replay(
+    k,
+    name,
+    branch,
+    frame,
+    limit,
+    buttons,
+    mode="trace",
+    shop=None,
+    *,
+    checkpoint=None,
+    clock=None,
+):
     work = k / (mode + "-" + name if mode != "trace" else name)
     work.mkdir()
     diagnostic = name == "fade2"
-    state = (
+    state = checkpoint or (
         k / "kendo/936.pb"
         if diagnostic
         else next((study / "evidence").glob(f"*-{branch}/*{frame:05d}-state.pb"))
@@ -80,6 +92,8 @@ def replay(k, name, branch, frame, limit, buttons, mode="trace", shop=None):
             SDL_AUDIO_DRIVER="disk",
             SDL_AUDIO_DISK_OUTPUT_FILE=str(work / "output.raw"),
         )
+        if clock:
+            env["CPU_CLOCK"] = " ".join(map(str, clock))
         if shop:
             env["SHOP_LOG"] = shop
             if shop == "driver-assist":
@@ -243,6 +257,20 @@ if __name__ == "__main__":
             next(k.glob("*Track 1).bin")),
             "3eee42c8f920ed3d4cb5ab1a4271e3ae8c32efcbe511115bc7752eb3d00aaf87",
         )
+        if os.environ.get("RE2PLAY_CPU_DIR"):
+            from vblank import capture_cpu
+
+            capture_cpu(k, Path(os.environ["RE2PLAY_CPU_DIR"]), replay)
+            sys.exit(0)
+        if os.environ.get("RE2PLAY_VERIFY_CPU_DIR"):
+            from driver import buttons, verify_stop
+            from vblank import check_vectors
+
+            replay(k, "vector", "v28", 1200, 7920, buttons, "kendo", "driver-vector")
+            log = k / "kendo-vector/frames"
+            verify_stop(log, False, 7920)
+            check_vectors(Path(os.environ["RE2PLAY_VERIFY_CPU_DIR"]), log)
+            sys.exit(0)
         if os.environ.get("RE2PLAY_DRIVER_DIR"):
             from driver import capture
 
