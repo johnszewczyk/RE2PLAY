@@ -82,3 +82,6 @@ inputs (A), results (B) and per-update state and envelope masks (L).
 The optional Swift test checks the reconstructed assignments and
 renders previous.raw alongside dynamic.raw. Include both in the scorer
 command to compare versions.
+
+The [zombie and CPU study](kendo-zombies.md) traces these effects back to
+animation changes, random calls and competition in the request queue.

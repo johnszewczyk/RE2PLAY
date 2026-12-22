@@ -125,28 +125,32 @@ final class SPUComparisonTests: XCTestCase {
         return (try XCTUnwrap(Int(a[0])), try XCTUnwrap(Int(a[1])))
       }
     }
+    func simulate(_ fx: [(Int, Int)], bodies: Int = 10) throws -> [(slot: Int, previous: Bool)] {
+      var pool = KendoCompetition()
+      // Two releasing notes and two effects from the end of the intro.
+      for _ in 0..<2 { _ = pool.take(697, length: 43, priority: 2) }
+      pool.effect(702, key: 61)
+      pool.effect(710, key: 63)
+      var cursor = 0
+      var owners = [(slot: Int, previous: Bool)]()
+      let origin = notes[KendoDriver.firstNote].start
+      for body in 1...bodies {
+        for note in notes.suffix(KendoDriver.bodyNotes) {
+          let part = KendoCompetition.Part(note, origin: origin)
+          let frame = body * 720 + part.frame
+          while cursor < fx.count && fx[cursor].0 < frame {
+            pool.effect(fx[cursor].0, key: fx[cursor].1)
+            cursor += 1
+          }
+          let owner = try XCTUnwrap(pool.take(frame, length: part.length, priority: part.priority))
+          if body >= 5 { owners.append(owner) }
+        }
+      }
+      return owners
+    }
     let fx = try pairs("effects.txt")
     XCTAssertEqual(fx.count, 441)
-    var pool = KendoCompetition()
-    // Two releasing notes and two effects from the end of the intro.
-    for _ in 0..<2 { _ = pool.take(697, length: 43, priority: 2) }
-    pool.effect(702, key: 61)
-    pool.effect(710, key: 63)
-    var cursor = 0
-    var owners = [(slot: Int, previous: Bool)]()
-    let origin = notes[KendoDriver.firstNote].start
-    for body in 1...10 {
-      for note in notes.suffix(KendoDriver.bodyNotes) {
-        let part = KendoCompetition.Part(note, origin: origin)
-        let frame = body * 720 + part.frame
-        while cursor < fx.count && fx[cursor].0 < frame {
-          pool.effect(fx[cursor].0, key: fx[cursor].1)
-          cursor += 1
-        }
-        let owner = try XCTUnwrap(pool.take(frame, length: part.length, priority: part.priority))
-        if body >= 5 { owners.append(owner) }
-      }
-    }
+    let owners = try simulate(fx)
     let slots = try pairs("slots.txt")
     guard owners.count == slots.count, owners.count == lines.count else {
       return XCTFail("Incomplete allocation capture")
@@ -172,5 +176,80 @@ final class SPUComparisonTests: XCTestCase {
       }
     }
     XCTAssertEqual([exact, prior, dry, hits, falseDry], [294, 294, 26, 12, 6])
+
+    guard FileManager.default.fileExists(atPath: root.appendingPathComponent("queue-fx.txt").path)
+    else { return }
+    // Exact slot, previous send, sample, predicted hits/errors, measured-clock hits/errors.
+    for (name, target) in [
+      ("motion", [128, 232, 274, 12, 10, 17, 4]),
+      ("draws", [261, 275, 278, 19, 5, 24, 1]),
+      ("queue", [294, 294, 277, 20, 4, 26, 0]),
+      ("scan", [294, 294, 278, 22, 3, 26, 0]),
+      ("entry", [294, 294, 281, 25, 0, 26, 0]),
+    ] {
+      let predicted = try simulate(pairs(name + "-fx.txt"))
+      let timing = try pairs(name + "-clock.txt")
+      guard timing.map({ $0.0 }) == Array(0..<294), predicted.count == 294 else {
+        return XCTFail("Invalid timing series for \(name)")
+      }
+      var stats = [Int](repeating: 0, count: 7)
+      for (i, cycle) in timing {
+        let owner = predicted[i]
+        let a = lines[i].split(separator: " ").compactMap { Int($0) }
+        func attack(_ c: Int) -> KendoDriver.Attack {
+          .init(keyOn: c, maskWrite: c + 130, previous: owner.previous, requested: true)
+        }
+        let expected = attack(a[0])
+        let estimate = attack(cycle)
+        if owner.slot == slots[i].0 { stats[0] += 1 }
+        if owner.previous == owners[i].previous { stats[1] += 1 }
+        if estimate.sample == expected.sample { stats[2] += 1 }
+        if !estimate.wet { stats[a[4] == 0 ? 3 : 4] += 1 }
+        if !expected.wet { stats[a[4] == 0 ? 5 : 6] += 1 }
+      }
+      XCTAssertEqual(stats, target, name)
+    }
+    let trials = 1024
+    let simulated = try simulate(pairs("forecast-fx.txt"), bodies: trials + 4)
+    let clocks = try pairs("forecast-clock.txt").map { $0.1 }
+    guard simulated.count == trials * 49, clocks.count == simulated.count else {
+      return XCTFail("Incomplete zombie forecast")
+    }
+    let counts = (0..<49).map { index in
+      stride(from: index, to: simulated.count, by: 49).filter { !simulated[$0].previous }.count
+    }
+    let sends = counts.indices.map { j in
+      let chord = counts.indices.filter { KendoDriver.template[$0] == KendoDriver.template[j] }
+      let consensus = chord.count > 1 && chord.allSatisfy { counts[$0] > trials / 2 }
+      return !(consensus || counts[j] * 5 >= trials * 4)
+    }
+    var heuristic = [0, 0]
+    var exactSamples = 0
+    var found = 0
+    var extra = 0
+    for (i, line) in lines.enumerated() {
+      let a = line.split(separator: " ").compactMap { Int($0) }
+      var samples = [Int]()
+      var votes = 0
+      for j in stride(from: i % 49, to: simulated.count, by: 49) {
+        let cycle = clocks[j] + (4 + i / 49) * KendoDriver.bodyCycles
+        let attack = KendoDriver.Attack(
+          keyOn: cycle, maskWrite: cycle + 130, previous: simulated[j].previous, requested: true)
+        samples.append(attack.sample)
+        if !attack.wet { votes += 1 }
+      }
+      let expected = KendoDriver.Attack(
+        keyOn: a[0], maskWrite: a[1], previous: true, requested: true)
+      if samples.sorted()[trials / 2] == expected.sample { exactSamples += 1 }
+      if !KendoDriver.predict(i, priorSends: sends).wet {
+        heuristic[a[4] == 0 ? 0 : 1] += 1
+      }
+      if votes > trials / 2 {
+        if a[4] == 0 { found += 1 } else { extra += 1 }
+      }
+    }
+    XCTAssertEqual([exactSamples, found, extra], [264, 2, 1])
+    XCTAssertEqual(heuristic, [6, 1])
+
   }
 }

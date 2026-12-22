@@ -16,6 +16,43 @@ return function(bp, frame, h, f)
  end
  if shop=="driver-assist" then
   local ram=PCSX.getMemPtr()
+  -- Keep requests, animation state and CPU timing independent of SPU results.
+  local ffi=require('ffi')
+  local function word(a) return tonumber(ffi.cast('uint32_t*',ram+a)[0]) end
+  local clips={}
+  hook(0x16028,function(r,n)
+   if n<700 then return end
+   if not next(clips) then
+    for bank,base in ipairs({0x1370c4,0x13c124}) do
+     local count=math.floor(word(base)/262144)
+     assert(count==8 or count==31)
+     for i=0,count-1 do
+      local desc=word(base+4*i)
+      local start=base+math.floor(desc/65536)
+      local size=desc%65536
+      for j=0,size-1 do
+       local p=start+4*j
+       clips[p]={100*(bank-1)+i,j,size}
+       local flag=word(p)
+       if bit.band(flag,0x08000000)~=0 then
+        f:write(string.format("D %d %d %d\n",clips[p][1],j,math.floor(flag/268435456)))
+       end
+      end
+     end
+    end
+   end
+   local b=tonumber(r.a0)%0x200000
+   local clip=clips[word(b+0x178)%0x200000]
+   if clip then f:write(string.format("M %d %d %d %d %d\n",n,b,unpack(clip))) end
+  end)
+  hook(0x5bd6c,function(r,n)
+   f:write(string.format("Z %d %d %d %x\n",n,r.a1%0x200000,r.a0,r.ra))
+  end)
+  hook(0x15fe8,function(r,n)
+   f:write(string.format("G %d %x %d\n",n,r.ra,h(0xce318)%65536))
+  end)
+  hook(0x5c5e4,function(r,n,c) f:write(string.format("Q %d %d\n",n,c)) end)
+  hook(0x81f28,function(r,n,c) f:write(string.format("J %d %d\n",n,c)) end)
   local function slots(r,n,c)
    local a={"A",n,c,tonumber(r.ra),ram[0xdcc3f]}
    for v=0,21 do
