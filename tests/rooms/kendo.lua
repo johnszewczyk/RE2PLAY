@@ -9,7 +9,7 @@ return function(bp, frame, h, f)
   end))
  end
  local shop=os.getenv("SHOP_LOG")
- if shop=="driver-room" then return end
+ if shop=="driver-room" or shop=="street-room" then return end
  if shop=="driver-vector" then
   -- Separate validation pass only. Take the first exception and dispatch.
   local vector,dispatch=-1,-1
@@ -25,6 +25,27 @@ return function(bp, frame, h, f)
     f:write(string.format("I %d %d\n",n,c))
    end
   end)
+  return
+ end
+ if shop=="driver-score" then
+  local ffi=require('ffi')
+  local ram=PCSX.getMemPtr()
+  table.insert(bp,PCSX.addBreakpoint(0x80079598,'Exec',4,'parts',function()
+   local r=PCSX.getRegisters().GPR.n
+   local mask=tonumber(r.a2)%65536+65536*(tonumber(r.a3)%256)
+   for v=0,23 do
+    if bit.band(mask,2^v)~=0 then
+     local a=0xcbcd0+v*54
+     if mode=="layers" and h(a+16)==0 then
+      local vh=tonumber(ffi.cast('uint32_t*',ram+0xd75b4)[0])%0x200000
+      assert(vh>0 and vh+52<0x200000)
+      f:write(string.format("G %d %d %d %d %d\n",frame(),ram[vh+33],ram[vh+36],ram[vh+49],ram[vh+52]))
+     end
+     f:write(string.format("N %d %d %d %d %d %d\n",frame(),v,h(a+16),h(a+24),h(a+20),h(a+14)))
+    end
+   end
+   return true
+  end))
   return
  end
  if shop=="driver-cpu" then
@@ -139,6 +160,7 @@ return function(bp, frame, h, f)
   local seq,bank=h(base+16),h(base+24)
   if shop and shop~="audio" and bit.band(r.v1,15)==0 then f:write(string.format("V %d %d %d %d %d %d %d\n",n,v,seq,bank,h(base+20),h(base+14),tonumber(r.v0))) end
   local keep=(seq==1 and bank==5 and n>=475) or (mode=='prior' and seq==0 and bank==5)
+  if mode=="street-music" then keep=(seq==0 and bank==5) or (seq==1 and bank==6) end
   -- Both stores discard v0 before its next use.
   if mode=='null' or not keep then r.v0=0 end
  end

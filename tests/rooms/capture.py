@@ -84,8 +84,6 @@ def replay(
     env.pop("KENDO_PASS", None)
     env.pop("KENDO_SNAPSHOTS", None)
     if mode == "kendo":
-        from kendo import rows
-
         env.update(
             KENDO_PASS=name,
             KENDO_SCRIPT=str(tools / "kendo.lua"),
@@ -102,6 +100,9 @@ def replay(
                 env["KENDO_SNAPSHOTS"] = ",".join(map(str, snapshots()))
             if shop in ("audio", "driver-audio", "driver-wet", "driver-dry"):
                 env["SDL_AUDIO_DEVICE_SAMPLE_FRAMES"] = "1024"
+        if name == "mask":
+            from kendo import rows
+
         if name == "mask" and shop:
             frames = {1, 58, 271, 325, 378, 475, 477}
             frames.update(
@@ -261,6 +262,16 @@ if __name__ == "__main__":
             from spu_exact import capture
 
             capture(k, Path(os.environ["RE2PLAY_EXACT_DIR"]), replay)
+            sys.exit(0)
+        if os.environ.get("RE2PLAY_STREET_DIR"):
+            from room_score import street
+
+            street(k, Path(os.environ["RE2PLAY_STREET_DIR"]), replay)
+            sys.exit(0)
+        if os.environ.get("RE2PLAY_ROOM_DIR"):
+            from room_score import capture
+
+            capture(k, Path(os.environ["RE2PLAY_ROOM_DIR"]), replay)
             sys.exit(0)
         if os.environ.get("RE2PLAY_CPU_DIR"):
             from vblank import capture_cpu

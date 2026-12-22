@@ -71,13 +71,12 @@ def pcm(audio, scale):
     return values.astype("<i2")
 
 
-def compare(capture, render):
+def compare(capture, render, start=352800, stop=5820406):
     import hashlib
 
     import numpy as np
     from shop_score import aligned
 
-    start, stop = 352800, 5820406
     x, y = aligned(capture, render, min_padding=1)
     if min(len(x), len(y)) < stop:
         raise ValueError("Short capture")
@@ -94,11 +93,15 @@ def compare(capture, render):
         delta.max(),
     )
     if different.size:
-        raise ValueError("First differing frame from SUB_00 key-on", int(different[0]))
+        raise ValueError("First differing frame in comparison", int(different[0]))
     print("PCM SHA-256", hashlib.sha256(y.tobytes()).hexdigest())
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--street":
+        directory = Path(sys.argv[2])
+        compare(directory / "music.raw", directory / "street.raw", 0, 864 * 735)
+        sys.exit(0)
     directory, render = map(Path, sys.argv[1:])
     compare(directory / "wet.raw", render / "timed.raw")
     compare(directory / "dry.raw", render / "timed-dry.raw")

@@ -63,6 +63,12 @@ struct RE2BGMSynthesizer {
         var right: [Float]
     }
 
+    // Optional driver boundaries for layers sharing one machine clock.
+    struct SceneClock {
+        var on = [Int: Int]()
+        var off = [Int: Int]()
+    }
+
     struct Level: Codable, Hashable {
         var volume: Int
         var pan: Int
@@ -72,6 +78,7 @@ struct RE2BGMSynthesizer {
     static func renderLayer(file: BGMFile, seqIndex: Int? = nil, loopCount: Int = 1,
                             pitchOffset: Double = 0, pitchModel: PitchModel = .study,
                             levels: [Int: Level]?, kendo: Bool = false, shop: Bool = false,
+                            clock: SceneClock? = nil, lead: ShopTiming? = nil,
                             automation: KendoAutomation? = nil, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
         try Task.checkCancellation()
         guard let index = file.index, let vab = file.vabs.first else {
@@ -257,19 +264,26 @@ struct RE2BGMSynthesizer {
                     }
                     let onset = frame(n.startTick)
                     let start: Int
+                    let calibrated = kendo && automation?.lead == nil
+                    let warmup = lead?.warmup ?? ShopPrelude.warmup
                     if shop {
-                        guard let offset = ShopPrelude.starts[n.startTick] else { continue }
-                        start = ShopPrelude.warmup + offset
+                        guard let offset = (lead?.starts ?? ShopPrelude.starts)[n.startTick] else { continue }
+                        start = warmup + offset
                     } else {
-                        let delta = kendo ? KendoRepeats.attacks[onset] ?? KendoClock.attacks[onset] ?? 0 : 0
-                        start = automation?.attacks[onset] ?? (onset * 735 + delta)
+                        let delta = calibrated ? KendoRepeats.attacks[onset] ?? KendoClock.attacks[onset] ?? 0 : 0
+                        start = clock?.on[onset] ?? automation?.attacks[onset] ?? (onset * 735 + delta)
                     }
                     let attackKey = (n.startTick << 12) | keyFor(channel: n.channel, note: n.note)
                     let pitch = word(attackBend[attackKey] ?? 8192)
                     let end = frame(n.endTick)
-                    let releaseDelta = kendo ? KendoClock.releases[end] ?? KendoRepeats.releases[end] ?? 0 : 0
-                    let off = shop ? ShopPrelude.warmup + (ShopPrelude.releases[n.endTick] ?? ShopPrelude.stop)
-                        : automation?.releases[end] ?? (end * 735 + releaseDelta)
+                    let releaseDelta = calibrated ? KendoClock.releases[end] ?? KendoRepeats.releases[end] ?? 0 : 0
+                    let off: Int
+                    if shop {
+                        let releases = lead?.releases ?? ShopPrelude.releases
+                        off = warmup + (releases[n.endTick] ?? lead?.stop ?? ShopPrelude.stop)
+                    } else {
+                        off = clock?.off[end] ?? automation?.releases[end] ?? (end * 735 + releaseDelta)
+                    }
                     let held = kendo && onset == 5 && (n.note == 76 || n.note == 77)
                     let repeatRange = automation?.loop ?? (loopCount == 4 ? KendoRepeats.loop : KendoClock.loop)
                     let loop = held ? (repeatRange.lowerBound - start)..<(repeatRange.upperBound - start) : nil
@@ -278,7 +292,7 @@ struct RE2BGMSynthesizer {
                     for event in bendHistory[n.channel] ?? [] where event.tick > n.startTick {
                         let time = frame(event.tick)
                         let id = time * 100 + n.note
-                        let correction = kendo ? (automation?.pitch[id] ?? KendoClock.pitch[id] ?? KendoRepeats.pitch[id]) : nil
+                        let correction = automation?.pitch[id] ?? (calibrated ? KendoClock.pitch[id] ?? KendoRepeats.pitch[id] : nil)
                         if event.tick <= n.endTick || correction != nil {
                             changes.append((time * 735 + (correction ?? 0) - start, word(event.val)))
                         }
@@ -286,14 +300,14 @@ struct RE2BGMSynthesizer {
                     var live = try SceneSPU.render(data, tone: tone, pitch: pitch, changes: changes,
                                                   keyOff: max(kendo ? 1 : 735, off - start), sustainLoop: loop)
                     if shop {
-                        let mute = ShopPrelude.mute(n.startTick, n.note, tone.pan) + ShopPrelude.warmup
+                        let mute = (lead?.mute(n.startTick, n.note, tone.pan) ?? ShopPrelude.mute(n.startTick, n.note, tone.pan)) + warmup
                         if start + live.samples.count > mute { live.samples.removeLast(start + live.samples.count - mute) }
                     }
                     let id = onset * 100 + n.note
-                    let dryStart = kendo && (KendoClock.dry.contains(id) || KendoRepeats.dry.contains(id)
-                        || automation?.dry.contains(id) == true)
+                    let scheduledDry = try automation?.isDry(onset, n.program, n.note) ?? false
+                    let dryStart = scheduledDry || (calibrated && (KendoClock.dry.contains(id) || KendoRepeats.dry.contains(id)))
                     let send = tone.reverb && !dryStart
-                        && !(shop && n.startTick == 3 && n.note == 43)
+                        && !(shop && n.startTick == 3 && n.note == 43 && lead?.firstWet != true)
                     scene(SceneNote(start: start, program: n.program, key: n.note, pitch: pitch,
                                     velocity: n.velocity * n.volume / 127, toneVolume: tone.volume,
                                     tonePan: tone.pan, channelPan: n.pan, samples: live.samples,

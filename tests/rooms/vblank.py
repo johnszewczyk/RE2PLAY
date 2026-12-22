@@ -6,8 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from actors import predict
-from driver import buttons, verify_stop
+from shop_route import buttons, verify_stop
 
 
 def clock_state(state):
@@ -28,23 +27,19 @@ def clock_state(state):
     return cycle, line, status, mask
 
 
+def compile_clock(k):
+    subprocess.run(["clang++", "-std=c++17", "-O3", "-dynamiclib",
+                    Path(__file__).with_suffix(".cpp"), "-o", k / "vblank.dylib"], check=True)
+
+
 def capture_cpu(k, destination, replay):
+    from actors import predict
+
     destination.mkdir(mode=0o700)
     replay(k, "room", "v28", 1200, 982, buttons, "kendo", "driver-room")
     state = k / "kendo-room/room.pb"
     clock = clock_state(state)
-    subprocess.run(
-        [
-            "clang++",
-            "-std=c++17",
-            "-O3",
-            "-dynamiclib",
-            Path(__file__).with_suffix(".cpp"),
-            "-o",
-            k / "vblank.dylib",
-        ],
-        check=True,
-    )
+    compile_clock(k)
     replay(
         k,
         "cpu",
@@ -64,14 +59,14 @@ def capture_cpu(k, destination, replay):
     schedule(destination, clock[1])
 
 
-def schedule(folder, line):
+def schedule(folder, line, first=982):
     previous = line
     times = []
     waits = 0
-    for i, row in enumerate((folder / "cpu.txt").read_text().splitlines(), 982):
+    for i, row in enumerate((folder / "cpu.txt").read_text().splitlines(), first):
         n, blank, pc, entry, epc, dispatch = row.split()
         blank, entry, dispatch = map(int, (blank, entry, dispatch))
-        deadline = line + (i - 981) * 263 * 2146
+        deadline = line + (i - first + 1) * 263 * 2146
         if not (
             int(n) == i
             and previous < deadline <= blank <= entry < dispatch
@@ -81,7 +76,7 @@ def schedule(folder, line):
         previous = dispatch
         waits += entry > blank
         times.append(f"{n} {dispatch}\n")
-    if len(times) != 7920 - 982:
+    if len(times) != 7920 - first:
         raise ValueError("Incomplete CPU replay")
     (folder / "cpu-clock.txt").write_text("".join(times))
     print(len(times), "updates,", waits, "deferred interrupts")

@@ -134,7 +134,7 @@ final class SceneTests: XCTestCase {
       replay.fill(frames, &l, &r)
       return l.reduce(Float.zero) { max($0, abs($1)) }
     }
-    XCTAssertEqual(peak(223 * 735), 0)
+    XCTAssertEqual(peak(226 * 735), 0)
     XCTAssertGreaterThan(peak(100 * 735), 0)
     replay.select(.init(slot: set.cues[1][1].slot, replay: 2, destination: set.cues[1][2].slot))
     XCTAssertGreaterThan(peak(475 * 735), 0)

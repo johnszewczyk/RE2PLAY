@@ -70,10 +70,15 @@ struct Scan {
   U status = 0, mask = 0, first = 0, epc = 0;
   int frame = 981;
   bool expectVector = false;
-  FILE *out = nullptr;
+  FILE *out = nullptr, *stores = nullptr;
 
   bool step(const Op &o) {
-    if (expectVector && o.pc != 0x80000080) return false;
+    if (expectVector && o.pc != 0x80000080) {
+      // Redux defers an IRQ at a COP2 command until the next branch
+      // poll. Verify the predicted PC and opcode before allowing it.
+      if (o.pc != epc || (o.code & 0xfe000000) != 0x4a000000) return false;
+      epc = 0;
+    }
     expectVector = false;
     if (o.pc == 0x80000080)
       status = (status & ~63u) | ((status << 2) & 63);
@@ -88,6 +93,12 @@ struct Scan {
                           entry, epc, clock.cycle) < 0) return false;
       first = epc = 0;
     }
+    if (stores && op == 41) {
+      U address = (o.rs + int16_t(o.code)) & 0x1fffffff;
+      if (address >= 0x1f801c00 && address < 0x1f801e00)
+        if (fprintf(stores, "%d %lld %x %x %x\n", frame, clock.cycle,
+                    o.pc, address - 0x1f801c00, o.rt & 65535) < 0) return false;
+    }
     clock.step(o);
     if (clock.cycle >= deadline || (first && !epc)) {
       if (U pc = target(prior)) {
@@ -98,8 +109,7 @@ struct Scan {
           blank = clock.cycle;
           deadline += 263 * 2146;
         }
-        // On this route delayed VBlanks are inside another exception.
-        // Fail if a different reason (e.g. a GTE command) prevents entry.
+        // RFE can re-enable delivery after a nested exception.
         if ((status & 0x401) == 0x401 && (mask & 1)) {
           entry = clock.cycle;
           epc = pc;
@@ -128,5 +138,13 @@ extern "C" int beginClock(double cycle, double line, U status, U mask) {
 extern "C" int countOps(const Op *ops, int count) {
   for (int i = 0; i < count; ++i)
     if (!scan.step(ops[i])) return 0;
+  return 1;
+}
+
+extern "C" int beginScore() {
+  scan.frame = 0;
+  scan.stores = fopen("stores.txt", "w");
+  if (!scan.stores) return 0;
+  setvbuf(scan.stores, nullptr, _IOLBF, 0);
   return 1;
 }

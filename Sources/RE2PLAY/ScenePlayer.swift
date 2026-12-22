@@ -21,7 +21,7 @@ struct SceneSet {
       self.group = group
     }
 
-    init(_ layer: RoomMix.Layer, group: Int, sharing previous: Clip?, automation: KendoAutomation? = nil) throws {
+    init(_ layer: RoomMix.Layer, group: Int, sharing previous: Clip?, leadTiming: ShopTiming? = nil, automation: KendoAutomation? = nil) throws {
       let levels = layer.levels
       let notes: [SceneNote]
       let plan: RE2LoopPlan
@@ -50,15 +50,15 @@ struct SceneSet {
       self.init(notes: notes, gains: gains, plan: plan, group: group)
       if group == 1 {
         var lead = [SceneNote]()
-        _ = try RE2BGMSynthesizer.renderLayer(file: layer.file(), levels: levels, shop: true) {
+        _ = try RE2BGMSynthesizer.renderLayer(file: layer.file(), levels: levels, shop: true, lead: leadTiming) {
           lead.append($0)
         }
         let registers = lead.map { $0.registers(master: levels[-1]!.volume, level: levels[$0.program]!) }
-        prelude = ShopPrelude(lead, gains: registers)
+        prelude = ShopPrelude(lead, gains: registers, timing: leadTiming)
       }
       // The 90 observed sequence-volume updates also affect held notes.
       if group == 3 {
-        priorSends = previous?.priorSends ?? KendoCompetition.priorSends(notes)
+        if automation == nil { priorSends = previous?.priorSends ?? KendoCompetition.priorSends(notes) }
         for volume in stride(from: 109, through: 20, by: -1) {
           for event in notes {
             fade.append(
@@ -108,7 +108,7 @@ struct SceneSet {
           slots[key] = clips.count
           clips.append(
             try Clip(mix.focus, group: group, sharing: clips.first { $0.group == group },
-                     automation: group == 3 ? automation : nil))
+                     leadTiming: automation?.lead, automation: group == 3 ? automation : nil))
         }
         let strips = mix.focus.strips.filter { r == 1 ? $0.id == -1 : $0.id >= 0 }
         let levels = strips.map { ($0.id < 0 ? "Bank" : "P\($0.id)") + " \($0.volume)/\($0.pan)" }
@@ -260,16 +260,18 @@ final class SceneBus {
       // frames even if WebKit misses an animation callback.
       if current.replay > 0 {
         if clips[current.slot].group == 0 {
-          if elapsed == 223 * 735 { waitingForStreet = false }
-          if elapsed == 295 * 735 { tracks[0].slot = current.destination }
+          // Update 223 flushes its MAIN0B attack before the script
+          // unmutes the programs. Only subsequent attacks use the cut.
+          if elapsed == 224 * 735 { waitingForStreet = false }
+          if elapsed == 296 * 735 { tracks[0].slot = current.destination }
         } else if let prelude = clips[current.slot].prelude {
-          if elapsed < ShopPrelude.stop {
+          if elapsed < prelude.left.count {
             left[j] = prelude.left[elapsed]
             right[j] = prelude.right[elapsed]
             elapsed += 1
             continue
           }
-          if elapsed == ShopPrelude.stop {
+          if elapsed == prelude.left.count {
             stop(1)
             effect.restore(prelude.history)
             tracks[3].slot = current.destination

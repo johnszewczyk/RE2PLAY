@@ -1,5 +1,7 @@
 # Kendo’s shop from one machine checkpoint
 
+The [single-state study](room-score.md) removes the four-loop Kendo calibration and checks a second room with two music layers.
+
 The [sample-level study](kendo-pcm.md) extends these predictions to
 pitch writes and releases and compares the resulting PCM with Redux.
 

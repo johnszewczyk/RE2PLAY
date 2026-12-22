@@ -60,22 +60,25 @@ listener=PCSX.Events.createEventListener('GPU::Vsync',function()
  if experiment=="driver-vector" and n>=982 and n<7920 then
   f:write(string.format("V %d %d %x\n",n,tonumber(PCSX.getCPUCycles()),PCSX.getRegisters().pc))
  end
- if experiment=="driver-room" and n==981 then
+ if (experiment=="driver-room" and n==981) or (experiment=="street-room" and n==535) then
   save("room.pb",tostring(PCSX.createSaveState()))
- elseif experiment=="driver-cpu" then
+ elseif experiment=="driver-cpu" or experiment=="driver-score" then
   -- Stream untimed instructions. The clock persists across all batches.
   if n==0 then
-   n=981
-   ffi.cdef[[int beginClock(double,double,unsigned,unsigned);
+   if experiment=="driver-cpu" then n=981 end
+   ffi.cdef[[int beginScore(); int beginClock(double,double,unsigned,unsigned);
              int countOps(const void*,int);]]
    cpu=ffi.load("../vblank.dylib")
    local args={}
    for v in os.getenv("CPU_CLOCK"):gmatch("%d+") do args[#args+1]=tonumber(v) end
    assert(cpu.beginClock(unpack(args))==1)
+   if experiment=="driver-score" then assert(cpu.beginScore()==1) end
    PCSX.CPU.Trace.enable()
   else
    local ops,count=PCSX.CPU.Trace.read()
-   assert(count>0 and cpu.countOps(ops,count)==1,"CPU accounting diverged")
+   if count==0 or cpu.countOps(ops,count)~=1 then
+    listener:remove(); f:close(); PCSX.quit(1); return
+   end
    PCSX.CPU.Trace.clear()
   end
  end

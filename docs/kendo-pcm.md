@@ -1,5 +1,7 @@
 # Kendo’s SUB_00 at the sample level
 
+The [single-state study](room-score.md) removes the four-loop Kendo calibration and checks a second room with two music layers.
+
 This test compares the PC score and MAIN01 instruments in RE2PLAY with
 the isolated music of the health-assisted SLUS_007.48 replay. The target
 is the pinned PCSX-Redux interpreter and its SPU implementation. Other

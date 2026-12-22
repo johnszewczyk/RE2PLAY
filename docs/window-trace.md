@@ -17,7 +17,9 @@ outliers have an explanation. Compare [the new frame traces](scene-transitions.c
   VSync 165 in both runs. Replaying v4 from frame 1 reproduced the opening
   state around 600. Both handles were running by 536. The controller first
   wrote P0 119/50 and P1 70/64 at 758, visible in RAM at 759.
-  The player uses the 223-frame difference for street replay.
+  The [driver replay](room-score.md) resolves the ordering within update
+  223. The program-0 attack is still silent. New gains apply from the
+  following update, with the first audible MAIN0B attack at 226.
 - **Five title screens.** r2 frames 2400, 3000 and 3600, plus r4 frames
   3000 and 3600, retain the previous header after gameplay ends. The saved
   screenshots show the title menu. Resuming r2 at 1800 and r4 at 2400

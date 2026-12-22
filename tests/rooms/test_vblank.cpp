@@ -36,6 +36,12 @@ int main() {
   assert(s.step(instruction(0x03e00008, 0xbfc01234)));
   assert(s.step(instruction(0x42000010)));
   assert(s.entry == 8 && s.epc == 0xbfc01234 && s.expectVector);
+  Scan gte = s;
+  assert(gte.step(Op{0xbfc01234, 0x4a000001, 0, 0, 0, 0, 0, 0}));
+  assert(!gte.epc && gte.first && !gte.expectVector);
+  assert(gte.step(instruction(0x10000002)));
+  assert(gte.step(instruction(0)));
+  assert(gte.epc == 0x8001000c && gte.expectVector);
   Scan bad = s;
   assert(!bad.step(instruction(0)));
   assert(s.step(Op{0x80000080, 0, 0, 0, 0, 0, 0, 0}));

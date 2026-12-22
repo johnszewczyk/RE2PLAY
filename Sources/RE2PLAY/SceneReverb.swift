@@ -15,6 +15,16 @@ final class SceneReverb {
   private var output = [SIMD2<Int>](repeating: .zero, count: 32)
   private var cursor = 0, time = 0
   private var active = false
+  // On a Redux restore the cursor and filters reset, but delay RAM survives.
+  // Seed only a fresh offline mixer, before its first sample.
+  func seed(_ words: [Int16], elapsed: Int) -> Bool {
+    guard !active, words.count == delay.count, (0...44100).contains(elapsed) else { return false }
+    delay = words.map(Int.init)
+    beginClock()
+    for _ in 0..<elapsed { _ = process(.zero) }
+    return true
+  }
+
   func beginClock() { active = true }
   // Copy into preallocated storage. Sharing a Swift array here would
   // trigger copy-on-write allocation on the audio thread.
