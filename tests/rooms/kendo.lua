@@ -9,6 +9,16 @@ return function(bp, frame, h, f)
   end))
  end
  local shop=os.getenv("SHOP_LOG")
+ if shop=="shop-seed" or shop=="driver-assist" then
+  -- One initial room state before the first zombie disengages.
+  hook(0x5c5e4,function(_,n)
+   if n~=982 then return end
+   local file=assert(io.open("shop.ram","wb"))
+   assert(file:write(require('ffi').string(PCSX.getMemPtr(),0x200000)))
+   assert(file:close())
+  end)
+  if shop=="shop-seed" then return end
+ end
  if shop=="driver-audio" then shop="audio" end
  if shop=="driver-control" or shop=="driver-assist" then
   hook(0x5b6f0,function(r,n) f:write(string.format("C %d %x %x\n",n,r.ra,r.a0)) end)
@@ -42,6 +52,11 @@ return function(bp, frame, h, f)
     end
    end
    local b=tonumber(r.a0)%0x200000
+   if n>=982 then
+    f:write(string.format("E %d %x %x %d %d %d %x %x %x %d %d %x %x %x %x\n",
+      n,b,word(b+4),h(b+0x38),h(b+0x40),h(b+0x76),word(b+0x14c),word(b+0x178),
+      word(0xce318),h(0xcfc30),h(0xcfc38),word(0xcfbfc),word(b+0x1f0),ram[b+13],h(b+0x21a)%65536))
+   end
    local clip=clips[word(b+0x178)%0x200000]
    if clip then f:write(string.format("M %d %d %d %d %d\n",n,b,unpack(clip))) end
   end)

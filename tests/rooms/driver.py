@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from statistics import median
 
+from actors import predict, verify
 from competition import extract
 from kendo import rows
 from zombies import audit, forecast
@@ -100,16 +101,26 @@ def verify_stop(path, control):
         raise ValueError("SUB_00 stopped in the assisted run")
 
 
+buttons = {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0}
+
+
+def seed_only(k, destination, replay):
+    destination.mkdir(mode=0o700)
+    replay(k, "prior", "v28", 1200, 984, buttons, "kendo", "shop-seed")
+    predict(k / "kendo-prior" / "shop.ram", destination)
+
+
 def capture(k, destination, replay):
     destination.mkdir(mode=0o700)
-    buttons = {5: 128, 62: 0, 95: 32784, 210: 0, 245: 128, 290: 0, 335: 32784, 525: 0}
     for mode, limit in [("control", 4070), ("assist", 7950), ("audio", 7950)]:
         work = k / "kendo-prior"
         replay(k, "prior", "v28", 1200, limit, buttons, "kendo", "driver-" + mode)
         verify_stop(work / "frames", mode == "control")
         if mode == "assist":
+            prediction = predict(work / "shop.ram", destination, check=True)
             analyze(work, destination)
             extract(work / "frames", destination)
+            verify(prediction, work / "frames", destination / "effects.txt")
             audit(work / "frames", destination)
             forecast(destination)
         if mode == "audio":

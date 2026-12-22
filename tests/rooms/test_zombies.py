@@ -1,11 +1,33 @@
 """Synthetic Kendo tests. No game, captures or recording paths required."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
+from actors import cost, predict
 from zombies import advance, animate, flush, load, switches, synthetic, vocal
 
 
 class ZombieTests(unittest.TestCase):
+    def test_actor_clock_tail_and_sweep(self):
+        # A normal key 61 drops ENVX after 24 updates, stays busy through 39.
+        delta = cost([(801, 61)])
+        self.assertEqual(
+            [delta[t] for t in (801, 802, 825, 826, 840, 841)],
+            [1026, -41, -41, -20, -20, 0],
+        )
+        # Residue 5 at end of life causes the early cleanup.
+        self.assertEqual(cost([(813, 61)])[852], 0)
+
+    def test_seed_validation_before_execution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            seed = root / "shop.ram"
+            seed.write_bytes(bytes(0x200000))
+            with self.assertRaisesRegex(ValueError, "982"):
+                predict(seed, root / "out")
+            self.assertFalse((root / "out").exists())
+
     def test_queue_order_and_ties(self):
         requests = [
             (800, 3),

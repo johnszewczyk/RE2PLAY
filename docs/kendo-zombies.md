@@ -1,6 +1,9 @@
 # Kendo’s shop from zombie movement to reverb
 
-The new four-zombie simulation ties RE2PLAY 1.0.20 at **6 of 26 dry
+The [single-state actor study](kendo-actors.md) now predicts 23 of 26 dry
+starts without a gameplay log. This earlier study isolates the inputs.
+
+The statistical four-zombie simulation ties RE2PLAY 1.0.20 at **6 of 26 dry
 starts with one false positive** using the player's decision rule.
 Giving it the observed animation changes and random-call schedule
 raises that to **20 of 26 with four false positives** using the new

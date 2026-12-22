@@ -42,6 +42,13 @@ final class SPUComparisonTests: XCTestCase {
       }
       try dump(bus, route)
       if r == 1 {
+        if let folder = env["RE2PLAY_ACTOR_DIR"] {
+          let attacks = try actorReplay(
+            URL(fileURLWithPath: folder), notes: set.clips[slot].notes, output: dir)
+          let predicted = SceneBus(set.clips, observed: attacks)
+          predicted.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
+          try dump(predicted, "actors", count: 7930)
+        }
         if let folder = env["RE2PLAY_DRIVER_DIR"] {
           let root = URL(fileURLWithPath: folder)
           let template = try String(contentsOf: root.appendingPathComponent("template.txt"))
@@ -115,43 +122,70 @@ final class SPUComparisonTests: XCTestCase {
     }
   }
 
-  // Isolate slot prediction from clock prediction. Feed only effect time/key
-  // and the PC score to the allocator. Read the slot answers afterwards.
-  private func verifyCompetition(_ root: URL, notes: [SceneNote], lines: [Substring]) throws {
-    func pairs(_ name: String) throws -> [(Int, Int)] {
-      try String(contentsOf: root.appendingPathComponent(name)).split(separator: "\n").map {
-        let a = $0.split(separator: " ")
-        guard a.count == 2 else { throw CocoaError(.fileReadCorruptFile) }
-        return (try XCTUnwrap(Int(a[0])), try XCTUnwrap(Int(a[1])))
-      }
+  private func pairs(_ root: URL, _ name: String) throws -> [(Int, Int)] {
+    try String(contentsOf: root.appendingPathComponent(name)).split(separator: "\n").map {
+      let a = $0.split(separator: " ")
+      guard a.count == 2 else { throw CocoaError(.fileReadCorruptFile) }
+      return (try XCTUnwrap(Int(a[0])), try XCTUnwrap(Int(a[1])))
     }
-    func simulate(_ fx: [(Int, Int)], bodies: Int = 10) throws -> [(slot: Int, previous: Bool)] {
-      var pool = KendoCompetition()
+  }
+  private func simulate(
+    _ fx: [(Int, Int)], notes: [SceneNote], bodies: Int = 10, intro: Bool = true
+  ) throws -> [(slot: Int, previous: Bool)] {
+    var pool = KendoCompetition()
+    if intro {
       // Two releasing notes and two effects from the end of the intro.
       for _ in 0..<2 { _ = pool.take(697, length: 43, priority: 2) }
       pool.effect(702, key: 61)
       pool.effect(710, key: 63)
-      var cursor = 0
-      var owners = [(slot: Int, previous: Bool)]()
-      let origin = notes[KendoDriver.firstNote].start
-      for body in 1...bodies {
-        for note in notes.suffix(KendoDriver.bodyNotes) {
-          let part = KendoCompetition.Part(note, origin: origin)
-          let frame = body * 720 + part.frame
-          while cursor < fx.count && fx[cursor].0 < frame {
-            pool.effect(fx[cursor].0, key: fx[cursor].1)
-            cursor += 1
-          }
-          let owner = try XCTUnwrap(pool.take(frame, length: part.length, priority: part.priority))
-          if body >= 5 { owners.append(owner) }
-        }
-      }
-      return owners
     }
-    let fx = try pairs("effects.txt")
+    var cursor = 0
+    var owners = [(slot: Int, previous: Bool)]()
+    let origin = notes[KendoDriver.firstNote].start
+    for body in 1...bodies {
+      for note in notes.suffix(KendoDriver.bodyNotes) {
+        let part = KendoCompetition.Part(note, origin: origin)
+        let frame = body * 720 + part.frame
+        while cursor < fx.count && fx[cursor].0 < frame {
+          pool.effect(fx[cursor].0, key: fx[cursor].1)
+          cursor += 1
+        }
+        let owner = try XCTUnwrap(pool.take(frame, length: part.length, priority: part.priority))
+        if body >= 5 { owners.append(owner) }
+      }
+    }
+    return owners
+  }
+
+  // Export an optional predicted replay without opening the comparison log.
+  private func actorReplay(_ root: URL, notes: [SceneNote], output: URL) throws
+    -> [KendoDriver.Attack]
+  {
+    let fx = try pairs(root, "actors-fx.txt")
+    let times = try pairs(root, "actors-clock.txt")
+    guard fx.count == 426, fx.allSatisfy({ (985..<7920).contains($0.0) }),
+      times.map({ $0.0 }) == Array(0..<294), notes.count >= KendoDriver.firstNote + 49
+    else { throw CocoaError(.fileReadCorruptFile) }
+    let owners = try simulate(fx, notes: notes, intro: false)
+    var text = ""
+    for (i, cycle) in times {
+      guard (0...(Int.max - 130)).contains(cycle) else { throw CocoaError(.fileReadCorruptFile) }
+      let note = notes[KendoDriver.firstNote + i % 49]
+      // Column five is reserved for a snapshot result. None was used.
+      text += "\(cycle) \(cycle + 130) \(owners[i].previous ? 1 : 0) 1 -1 \(note.program) \(note.key)\n"
+    }
+    let attacks = try KendoDriver.read(text, notes: notes)
+    try text.write(to: output.appendingPathComponent("predicted.txt"), atomically: true, encoding: .utf8)
+    return attacks
+  }
+
+  // Isolate slot prediction from clock prediction. Feed only effect time/key
+  // and the PC score to the allocator. Read the slot answers afterwards.
+  private func verifyCompetition(_ root: URL, notes: [SceneNote], lines: [Substring]) throws {
+    let fx = try pairs(root, "effects.txt")
     XCTAssertEqual(fx.count, 441)
-    let owners = try simulate(fx)
-    let slots = try pairs("slots.txt")
+    let owners = try simulate(fx, notes: notes)
+    let slots = try pairs(root, "slots.txt")
     guard owners.count == slots.count, owners.count == lines.count else {
       return XCTFail("Incomplete allocation capture")
     }
@@ -180,15 +214,19 @@ final class SPUComparisonTests: XCTestCase {
     guard FileManager.default.fileExists(atPath: root.appendingPathComponent("queue-fx.txt").path)
     else { return }
     // Exact slot, previous send, sample, predicted hits/errors, measured-clock hits/errors.
-    for (name, target) in [
+    var scenarios = [
       ("motion", [128, 232, 274, 12, 10, 17, 4]),
       ("draws", [261, 275, 278, 19, 5, 24, 1]),
       ("queue", [294, 294, 277, 20, 4, 26, 0]),
       ("scan", [294, 294, 278, 22, 3, 26, 0]),
       ("entry", [294, 294, 281, 25, 0, 26, 0]),
-    ] {
-      let predicted = try simulate(pairs(name + "-fx.txt"))
-      let timing = try pairs(name + "-clock.txt")
+    ]
+    if FileManager.default.fileExists(atPath: root.appendingPathComponent("actors-fx.txt").path) {
+      scenarios.append(("actors", [294, 294, 278, 23, 2, 26, 0]))
+    }
+    for (name, target) in scenarios {
+      let predicted = try simulate(pairs(root, name + "-fx.txt"), notes: notes, intro: name != "actors")
+      let timing = try pairs(root, name + "-clock.txt")
       guard timing.map({ $0.0 }) == Array(0..<294), predicted.count == 294 else {
         return XCTFail("Invalid timing series for \(name)")
       }
@@ -210,8 +248,8 @@ final class SPUComparisonTests: XCTestCase {
       XCTAssertEqual(stats, target, name)
     }
     let trials = 1024
-    let simulated = try simulate(pairs("forecast-fx.txt"), bodies: trials + 4)
-    let clocks = try pairs("forecast-clock.txt").map { $0.1 }
+    let simulated = try simulate(pairs(root, "forecast-fx.txt"), notes: notes, bodies: trials + 4)
+    let clocks = try pairs(root, "forecast-clock.txt").map { $0.1 }
     guard simulated.count == trials * 49, clocks.count == simulated.count else {
       return XCTFail("Incomplete zombie forecast")
     }
