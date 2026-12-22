@@ -23,6 +23,6 @@ open "$HOME/Applications/RE2PLAY.app"
 
 The player uses PC data. PlayStation emulator captures help [check the sound](docs/native-driver.md). Playback needs no emulator. Live Scenes covers the three opening rooms and leaves out dialogue and sound effects.
 
-[Room Mixer](docs/room-mixer.md) · [Live Scenes](docs/live-scenes.md) · [Audio comparisons](docs/spu.md) · [Build and test notes](docs/audio-pipeline.md)
+[Room Mixer](docs/room-mixer.md) · [Live Scenes](docs/live-scenes.md) · [Room CPU](docs/room-cpu.md) · [Audio comparisons](docs/spu.md) · [Build and test notes](docs/audio-pipeline.md)
 
 Independent fan project. Resident Evil and Biohazard belong to Capcom. The [OpenBiohazard2 VAB reader](https://github.com/OpenBiohazard2/OpenBiohazard2/blob/master/fileio/vab.go) informed the bank layout. Its [MIT notice](LICENSES/OpenBiohazard2-MIT.txt) applies to that project. RE2PLAY has no separate reuse license.

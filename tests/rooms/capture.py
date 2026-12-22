@@ -263,6 +263,13 @@ if __name__ == "__main__":
 
             capture(k, Path(os.environ["RE2PLAY_EXACT_DIR"]), replay)
             sys.exit(0)
+        if os.environ.get("RE2PLAY_STREET_STATE"):
+            replay(k, "street", "v4", 1, 536, {59: 8, 71: 0, 179: 32784},
+                   "kendo", "street-room")
+            with open(os.environ["RE2PLAY_STREET_STATE"], "xb") as out:
+                os.fchmod(out.fileno(), 0o600)
+                out.write((k / "kendo-street/room.pb").read_bytes())
+            sys.exit(0)
         if os.environ.get("RE2PLAY_WORK_DIR"):
             from interrupt import capture
 

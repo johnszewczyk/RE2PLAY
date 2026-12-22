@@ -6,11 +6,10 @@ preparation. The street and shop replay tests match the same three
 corrections removed. No typical entry phase, motor timing adjustment or
 per-update timing override is applied.
 
-**The clock is independent at runtime. The route is still derived from
-Redux.** The player starts with a saved CPU and scanline phase and a
-compressed description of the work the game performed. Rebuilding that
-description requires executing the route in the pinned interpreter.
-The PC scores alone cannot tell us what game code ran before an interrupt.
+As of 1.0.25, a [standalone CPU run](room-cpu.md) generates each
+route from a single private checkpoint and the original PSX disc.
+The player starts with a saved CPU and scanline phase and a compressed
+description of the work the game performed.
 
 ## What happened on the 64 updates
 
@@ -65,7 +64,7 @@ exception state and a pending geometry command can postpone delivery.
   trips and the poll that reaches VBlank. The common two-branch loop
   alternates 13 and 19 cycles. It can finish on either branch.
 * On **867** other updates the player walks a finite sequence of up to
-  32 polls. This is a stronger dependency on the observed execution.
+  32 polls. This is a stronger dependency on the generated execution.
   The sequence ends at the original vector. It cannot predict an
   unobserved continuation of the game.
 * Two initial restore rows establish the first callbacks. The counter
@@ -101,13 +100,5 @@ the extracted PC scores for the audio test.
 swift test -c release --filter 'InterruptClockTests|NativeDriverTests/testNormalPlayback'
 ```
 
-To regenerate the workloads use the [private replay prerequisites](kendo-vblank.md#reproduce-locally).
-Keep all study data outside Git. The second capture is validation only.
-
-```sh
-work="$(mktemp -d)"
-RE2PLAY_WORK_DIR="$work/work" python3 -B tests/rooms/capture.py
-cmp "$work/work/RouteWork.swift" Sources/RE2PLAY/RouteWork.swift
-RE2PLAY_PHASE_DIR="$work/check" python3 -B tests/rooms/capture.py
-RE2PLAY_PHASE_DIR="$work/check" swift test -c release --filter NativeDriverTests
-```
+See [the room CPU instructions](room-cpu.md#reproduce-privately) for
+workload generation and the optional Redux comparison.
