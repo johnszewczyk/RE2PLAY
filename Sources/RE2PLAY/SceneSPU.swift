@@ -44,7 +44,13 @@ struct SceneEnvelope {
     let effective = min(127, rate + (slower ? 8 : 0))
     let shift = min(26, effective / 4)
     counter += 1
-    if counter < (1 << max(0, shift - 11)) { return level }
+    // The pinned Redux build checks the sustain threshold even on a
+    // non-stepping decay sample. Preserve that count through a frozen
+    // sustain so the first release step lands on the correct sample.
+    if counter < (1 << max(0, shift - 11)) {
+      if stage == .decay && (level >> 11) <= (low & 15) { stage = .sustain }
+      return level
+    }
     counter = 0
     let base = (decreasing ? -8 + effective % 4 : 7 - effective % 4) << max(0, 11 - shift)
     level += decreasing && exponential ? (base * level) >> 15 : base

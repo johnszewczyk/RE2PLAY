@@ -15,10 +15,9 @@ final class SPUTests: XCTestCase {
     XCTAssertEqual(
       (0..<5).map { _ in e.step(released: false) }, [14336, 28672, 32256, 32767, 32767])
     for _ in 0..<127 { _ = e.step(released: false) }
-    XCTAssertEqual(e.level, 32759)
+    XCTAssertEqual(e.level, 32767)
     XCTAssertEqual(e.stage, .sustain)
-    for _ in 0..<4 { _ = e.step(released: true) }
-    XCTAssertEqual(e.level, 32751)
+    XCTAssertEqual((0..<4).map { _ in e.step(released: true) }, [32767, 32767, 32759, 32759])
     var frozen = SceneEnvelope(0x7f00, 0)
     for _ in 0..<100000 { _ = frozen.step(released: false) }
     XCTAssertEqual(frozen.level, 0)

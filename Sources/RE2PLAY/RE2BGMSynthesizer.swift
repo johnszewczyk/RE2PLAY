@@ -71,7 +71,8 @@ struct RE2BGMSynthesizer {
     // Mix in floating point before applying the shared effects and peak limit.
     static func renderLayer(file: BGMFile, seqIndex: Int? = nil, loopCount: Int = 1,
                             pitchOffset: Double = 0, pitchModel: PitchModel = .study,
-                            levels: [Int: Level]?, kendo: Bool = false, shop: Bool = false, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
+                            levels: [Int: Level]?, kendo: Bool = false, shop: Bool = false,
+                            automation: KendoAutomation? = nil, scene: ((SceneNote) -> Void)? = nil) throws -> Stereo {
         try Task.checkCancellation()
         guard let index = file.index, let vab = file.vabs.first else {
             throw SynthesizerError.unindexedContainer
@@ -260,22 +261,24 @@ struct RE2BGMSynthesizer {
                         guard let offset = ShopPrelude.starts[n.startTick] else { continue }
                         start = ShopPrelude.warmup + offset
                     } else {
-                        start = onset * 735 + (kendo ? KendoRepeats.attacks[onset] ?? KendoClock.attacks[onset] ?? 0 : 0)
+                        let delta = kendo ? KendoRepeats.attacks[onset] ?? KendoClock.attacks[onset] ?? 0 : 0
+                        start = automation?.attacks[onset] ?? (onset * 735 + delta)
                     }
                     let attackKey = (n.startTick << 12) | keyFor(channel: n.channel, note: n.note)
                     let pitch = word(attackBend[attackKey] ?? 8192)
                     let end = frame(n.endTick)
+                    let releaseDelta = kendo ? KendoClock.releases[end] ?? KendoRepeats.releases[end] ?? 0 : 0
                     let off = shop ? ShopPrelude.warmup + (ShopPrelude.releases[n.endTick] ?? ShopPrelude.stop)
-                        : end * 735 + (kendo ? KendoClock.releases[end] ?? KendoRepeats.releases[end] ?? 0 : 0)
+                        : automation?.releases[end] ?? (end * 735 + releaseDelta)
                     let held = kendo && onset == 5 && (n.note == 76 || n.note == 77)
-                    let repeatRange = loopCount == 4 ? KendoRepeats.loop : KendoClock.loop
+                    let repeatRange = automation?.loop ?? (loopCount == 4 ? KendoRepeats.loop : KendoClock.loop)
                     let loop = held ? (repeatRange.lowerBound - start)..<(repeatRange.upperBound - start) : nil
                     // A held or releasing voice can receive bends beyond its SEQ note-off.
                     var changes = [(Int, Int)]()
                     for event in bendHistory[n.channel] ?? [] where event.tick > n.startTick {
                         let time = frame(event.tick)
                         let id = time * 100 + n.note
-                        let correction = kendo ? (KendoClock.pitch[id] ?? KendoRepeats.pitch[id]) : nil
+                        let correction = kendo ? (automation?.pitch[id] ?? KendoClock.pitch[id] ?? KendoRepeats.pitch[id]) : nil
                         if event.tick <= n.endTick || correction != nil {
                             changes.append((time * 735 + (correction ?? 0) - start, word(event.val)))
                         }
@@ -287,7 +290,9 @@ struct RE2BGMSynthesizer {
                         if start + live.samples.count > mute { live.samples.removeLast(start + live.samples.count - mute) }
                     }
                     let id = onset * 100 + n.note
-                    let send = tone.reverb && !(kendo && (KendoClock.dry.contains(id) || KendoRepeats.dry.contains(id)))
+                    let dryStart = kendo && (KendoClock.dry.contains(id) || KendoRepeats.dry.contains(id)
+                        || automation?.dry.contains(id) == true)
+                    let send = tone.reverb && !dryStart
                         && !(shop && n.startTick == 3 && n.note == 43)
                     scene(SceneNote(start: start, program: n.program, key: n.note, pitch: pitch,
                                     velocity: n.velocity * n.volume / 127, toneVolume: tone.volume,

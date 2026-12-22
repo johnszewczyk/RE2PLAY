@@ -13,7 +13,8 @@ final class SPUComparisonTests: XCTestCase {
     let files = ["MAIN0B", "SUB_01", "MAIN01", "SUB_00", "MAIN00"].map {
       URL(fileURLWithPath: path).appendingPathComponent($0 + ".BGM")
     }
-    let set = try SceneSet(RoomCatalog.shared.build(files: files, recordings: []))
+    let rooms = RoomCatalog.shared.build(files: files, recordings: [])
+    let set = try SceneSet(rooms)
     for (r, route, frames) in [(0, "city", 860), (1, "kendo", 1050)] {
       let bus = SceneBus(set.clips)
       let slot = set.cues[r][2].slot
@@ -53,9 +54,27 @@ final class SPUComparisonTests: XCTestCase {
           let timed = cpu || FileManager.default.fileExists(atPath: root.appendingPathComponent(file).path)
           let dispatch = timed ? try pairs(root, file) : []
           if timed && dispatch.isEmpty { return XCTFail("Empty dispatch series") }
-          let events = try KendoScheduler.predict(
+          let (events, automation) = try KendoScheduler.predict(
             notes: notes, effects: pairs(root, "actors-fx.txt"), motors: pairs(root, "motors.txt"),
             dispatch: dispatch, firstUpdate: cpu ? 982 : 480)
+          if cpu {
+            let timing = try KendoAutomation(automation)
+            try automation.write(to: dir.appendingPathComponent("automation.txt"), atomically: true, encoding: .utf8)
+            let extended = try SceneSet(rooms, automation: timing)
+            let clip = extended.clips[slot]
+            XCTAssertEqual(clip.notes.count, 534)
+            for dry in [false, true] {
+              var clips = extended.clips
+              if dry {
+                var notes = clip.notes
+                for i in notes.indices { notes[i].reverb = false }
+                clips[slot] = .init(notes: notes, gains: clip.gains, plan: clip.plan, group: 3)
+              }
+              let mixer = SceneBus(clips)
+              mixer.select(.init(slot: set.cues[1][1].slot, replay: 1, destination: slot))
+              try dump(mixer, dry ? "timed-dry" : "timed", count: 7930)
+            }
+          }
           for name in timed ? ["actors", mode] : ["actors"] {
             let attacks = try actorReplay(events, notes: notes, output: dir, name: name)
             if name == "actors" { estimates = attacks } else { dispatched = events }

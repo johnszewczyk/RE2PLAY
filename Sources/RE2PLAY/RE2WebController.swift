@@ -298,7 +298,9 @@ final class RE2WebController: NSObject, ObservableObject {
             return
         }
         stopPlayback()
-        let worker = Task.detached(priority: .userInitiated) { try SceneSet(rooms) }
+        let worker = Task.detached(priority: .userInitiated) {
+            try SceneSet(rooms, automation: KendoAutomation.local())
+        }
         sceneWorker = worker
         Task { [weak self] in
             let result = await worker.result

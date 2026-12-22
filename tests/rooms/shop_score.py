@@ -6,17 +6,18 @@ import numpy as np
 from isolation import load, side, stats
 
 
-def compare(capture, *renders):
+def aligned(capture, render, *, min_padding=2):
     y = load(capture)
     # SDL disk fills the unused suffix of an underrun period with zeros.
-    # Preserve isolated zeros, interior silence and the startup prefix.
+    # Keep interior silence and the startup prefix. The exact capture can
+    # underrun by a single frame at the end of a 1024-frame period.
     edges = np.flatnonzero(np.diff(np.r_[False, np.all(y == 0, axis=1), False]))
     keep = np.ones(len(y), bool)
     for a, b in edges.reshape(-1, 2):
-        if a and b % 1024 == 0 and b - a >= 2:
+        if a and b % 1024 == 0 and b - a >= min_padding:
             keep[a:b] = False
     y = y[keep]
-    x = load(renders[0])
+    x = load(render)
     # Use a single alignment inside the scored region. Earlier SDL stalls can
     # shift the long run before body five.
     a = 44100
@@ -33,11 +34,17 @@ def compare(capture, *renders):
     score = dot / np.sqrt(
         np.maximum(1e-16, (power[a:] - power[:-a]) * (x[start:b] ** 2).sum())
     )
-    if score.max() < 0.9:
+    if not score.max() >= 0.9:
         raise ValueError("Weak alignment")
     offset = int(score.argmax())
     print("removed", int((~keep).sum()), "offset", offset)
-    y = y[offset:]
+    return x, y[offset:]
+
+
+def compare(capture, *renders):
+    x, y = aligned(capture, renders[0])
+    a = 44100
+    start = 2645668 if len(x) >= 7930 * 735 else a
     beats = [529176, 1058298, 1587422, 2116546, 2645668]
     if min(len(x), len(y)) < 3850 * 735:
         raise ValueError("Short capture")

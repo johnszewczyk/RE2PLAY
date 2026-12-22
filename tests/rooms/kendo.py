@@ -45,7 +45,7 @@ def extract(folder):
         if a[0] not in ("F", "P"):
             continue
         n, c = map(int, a[1:3])
-        offset = c // 768 + 1 - reference - (n - first) * 735
+        offset = (c + 3) // 768 + 1 - reference - (n - first) * 735
         if a[0] == "F":
             if len(a) > 3 and int(a[3]) and first < n < repeat:
                 releases[n - start] = offset

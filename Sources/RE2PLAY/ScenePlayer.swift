@@ -21,7 +21,7 @@ struct SceneSet {
       self.group = group
     }
 
-    init(_ layer: RoomMix.Layer, group: Int, sharing previous: Clip?) throws {
+    init(_ layer: RoomMix.Layer, group: Int, sharing previous: Clip?, automation: KendoAutomation? = nil) throws {
       let levels = layer.levels
       let notes: [SceneNote]
       let plan: RE2LoopPlan
@@ -31,13 +31,15 @@ struct SceneSet {
       } else {
         let file = try layer.file()
         var events = [SceneNote]()
-        let dry = try RE2BGMSynthesizer.renderLayer(file: file, loopCount: group == 3 ? 4 : 1, levels: levels, kendo: group == 3) {
+        let dry = try RE2BGMSynthesizer.renderLayer(file: file, loopCount: group == 3 ? (automation == nil ? 4 : 10) : 1,
+          levels: levels, kendo: group == 3, automation: automation) {
           events.append($0)
         }
+        try automation?.validate(events)
         let seq = file.primarySequence
         let loop =
           group == 3
-          ? KendoRepeats.loop
+          ? automation?.loop ?? KendoRepeats.loop
           : RE2LoopPlan.markedRange(
             start: seq?.loopStartSeconds, end: seq?.loopEndSeconds,
             rate: 44100, frames: dry.left.count)
@@ -77,7 +79,7 @@ struct SceneSet {
   var intro = -1
   var driverEvents = [KendoDriver.Attack]()
 
-  init(_ rooms: [RoomMix]) throws {
+  init(_ rooms: [RoomMix], automation: KendoAutomation? = nil) throws {
     let maps = try JSONDecoder().decode([Map].self, from: Data(SceneEvidence.json.utf8))
     var slots = [String: Int]()
     for (r, id) in Self.rooms.enumerated() {
@@ -105,7 +107,8 @@ struct SceneSet {
           let group = r == 1 && mix.focus.channel != 0 ? 3 : r
           slots[key] = clips.count
           clips.append(
-            try Clip(mix.focus, group: group, sharing: clips.first { $0.group == group }))
+            try Clip(mix.focus, group: group, sharing: clips.first { $0.group == group },
+                     automation: group == 3 ? automation : nil))
         }
         let strips = mix.focus.strips.filter { r == 1 ? $0.id == -1 : $0.id >= 0 }
         let levels = strips.map { ($0.id < 0 ? "Bank" : "P\($0.id)") + " \($0.volume)/\($0.pan)" }
@@ -120,7 +123,7 @@ struct SceneSet {
         clips.append(try Clip(mix.focus, group: 4, sharing: nil))
       }
     }
-    if let path = ProcessInfo.processInfo.environment["RE2PLAY_KENDO_TRACE"],
+    if automation == nil, let path = ProcessInfo.processInfo.environment["RE2PLAY_KENDO_TRACE"],
       let clip = clips.first(where: { $0.group == 3 })
     {
       driverEvents = try KendoDriver.read(String(contentsOfFile: path, encoding: .utf8), notes: clip.notes)

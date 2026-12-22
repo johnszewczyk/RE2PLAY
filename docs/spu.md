@@ -2,6 +2,8 @@
 
 Play **R100-0B01** or **R101-41C0** in **Full Studio → Room Mixer → Live Scenes → Replay trace**. The street layers SUB_01 over MAIN0B. In the gun shop, MAIN01 stops and Kendo's SUB_00 borrows its instruments. The comparison starts at the SUB_00 command, so it excludes the earlier shop music.
 
+For the ten-body sample comparison and optional playback file, see [Kendo’s SUB_00 at the sample level](kendo-pcm.md).
+
 For Kendo’s later loops see [voice competition](kendo-competition.md). For the opening, see [the music isolation study](kendo-isolation.md). It separates the effect of pitch bends, sub-frame timing, reverb sends and the preceding room music.
 
 ## Initial listening comparison (1.0.16)

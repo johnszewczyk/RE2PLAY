@@ -74,7 +74,7 @@ def generate(folder):
     bend = {}
 
     def delta(c, n):
-        return c // 768 - 1 - ref - (n - 480) * 735
+        return (c + 3) // 768 - 1 - ref - (n - 480) * 735
 
     for a in [1440, 2160, 2880]:
         notes = [r for r in layers if a <= r[0] < a + 720]

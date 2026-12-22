@@ -100,7 +100,7 @@ def replay(
                 from driver import snapshots
 
                 env["KENDO_SNAPSHOTS"] = ",".join(map(str, snapshots()))
-            if shop in ("audio", "driver-audio"):
+            if shop in ("audio", "driver-audio", "driver-wet", "driver-dry"):
                 env["SDL_AUDIO_DEVICE_SAMPLE_FRAMES"] = "1024"
         if name == "mask" and shop:
             frames = {1, 58, 271, 325, 378, 475, 477}
@@ -257,6 +257,11 @@ if __name__ == "__main__":
             next(k.glob("*Track 1).bin")),
             "3eee42c8f920ed3d4cb5ab1a4271e3ae8c32efcbe511115bc7752eb3d00aaf87",
         )
+        if os.environ.get("RE2PLAY_EXACT_DIR"):
+            from spu_exact import capture
+
+            capture(k, Path(os.environ["RE2PLAY_EXACT_DIR"]), replay)
+            sys.exit(0)
         if os.environ.get("RE2PLAY_CPU_DIR"):
             from vblank import capture_cpu
 

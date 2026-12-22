@@ -1,6 +1,9 @@
 # Kendo’s shop from one machine checkpoint
 
-The health-assisted SLUS_007.48 replay now predicts **26 of 26 dry starts
+The [sample-level study](kendo-pcm.md) extends these predictions to
+pitch writes and releases and compares the resulting PCM with Redux.
+
+The health-assisted SLUS_007.48 replay predicts **26 of 26 dry starts
 with zero false positives** in bodies 5–10 of SUB_00. All 294 key-on
 cycles agree with the separate register capture. The computed render
 matches the measured-timing render byte for byte.

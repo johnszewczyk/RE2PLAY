@@ -49,7 +49,8 @@ return function(bp, frame, h, f)
   end)
   if shop=="shop-seed" then return end
  end
- if shop=="driver-audio" then shop="audio" end
+ local dry=shop=="driver-dry"
+ if dry or shop=="driver-wet" or shop=="driver-audio" then shop="audio" end
  -- Only time the first game IRQ dispatch after each VBlank. Exit
  -- before installing sound hooks. No reference writes or envelope data.
  if shop=="driver-irq" then
@@ -145,12 +146,12 @@ return function(bp, frame, h, f)
  hook(0x7f714,volume)
  -- CD samples can still reach SDL. The null run identifies these intervals.
  hook(0x7d1e0,function(r) r.v1=bit.band(r.v1,65534) end)
- if shop=="audio" then return end
- if mode=='dry' then
+ if mode=='dry' or dry then
   local mask
-  hook(0x81cc0,function(r) mask=r.t0; r.t0=0 end)
+  hook(0x81cc0,function(r,n) mask=r.t0; if not dry or n>=475 then r.t0=0 end end)
   hook(0x81cd0,function(r) r.t0=mask end)
  end
+ if shop=="audio" then return end
  if mode=="mask" or shop then
   hook(0x7966c,function(r,n,c)
    f:write(string.format("F %d %d %d\n",n,c,tonumber(r.a2)+65536*tonumber(r.a3)))
